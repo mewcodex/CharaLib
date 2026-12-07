@@ -1,0 +1,84 @@
+# CharaLib · 角色卡册
+
+Windows Steam public-beta v0.114.0 单人角色卡库。选人底栏中的「角色卡册」收录已安装模组角色、导入的 PNG 角色卡和通过 SDK 注册的角色。原版角色仍从原版入口选用。
+
+A single-player character album and modding SDK for Slay the Spire 2 v0.114.0 on Windows. Browse installed mod characters, import playable PNG character cards, or register a character with private models and card pools that load on selection.
+
+## 玩家
+
+1. 从 [GitHub Releases](https://github.com/mewcodex/CharaLib/releases) 下载安装包，将其中的 `mods/CharaLib` 目录复制到游戏 `mods`，然后在游戏内启用。从 CharacterCardLib 升级时，请关闭旧版，CharaLib 会读取原收藏。
+2. 有独立角色的已安装模组会自动生成 A 版封面卡，使用该模组提供的原生选人头像，并保留原有卡池与机制。只修改原版角色的模组仍从原版角色入口生效。普通模组版和同一角色的 PNG 版请择一使用。CharaLib 本身无需 BaseLib，各角色的依赖由作者指定。
+3. 在单人选人界面点「卡册」，把原始 PNG 拖入游戏窗口，或点「导入角色卡」。确认信任作者后，卡册显示角色、初始遗物、卡牌预览和卡池构成。点「选用这张卡」收起卡册，再用原版确认键开局。主菜单也可导入。
+4. 右上角「设置」列出提供设置的角色。完整卡池可按名称搜索。「移出卡册」会隐藏该角色的选人资格，点「已移出」可放回。已有存档仍可继续。同一份代码和资源重新打包成不同封面时，可重新导入切换封面。
+
+角色 DLL 以普通模组的权限在游戏进程中运行，首次导入需要确认。分享时发送原始文件，重新编码可能丢掉角色数据。导入 PNG 或激活 SDK 角色后，本次游戏进程的多人入口会停用。
+
+适配版本为 Steam `public-beta` v0.114.0。游戏更新到其它版本后，0.3.2 会在加载时拒绝安装补丁。
+
+角色包若在启动恢复时中断，下一次启动会跳过该卡并显示原因。处理提示中的依赖或文件问题后，重新确认导入原 PNG 可重试，已有收藏和存档会保留。代码或资源已经部分加载时，先重启游戏再尝试。
+
+## 两种竖版模板
+
+发行包的 `templates` 提供 **A 封面版**和 **B 吊牌版**。A 以角色图、竖向标题和底部简要属性为主。B 以纸面信息为主，包含初始属性、遗物、卡池构成和关键词。两个示例均有 JSON、PNG 输出和排版脚本，可替换自有插图。
+
+```powershell
+python templates/render_template.py templates/cover.json MyCover.png
+python templates/render_template.py templates/tag.json MyTag.png
+python pack.py --manifest path/Example.json --cover MyCover.png --output Example.png --character Example.MyCharacter
+```
+
+渲染脚本使用 Python Pillow。JSON 中可更换文案、颜色、尺寸、图和字体，也可编辑脚本。自制 PNG 可跳过模板和渲染步骤。带代码角色卡总大小上限为 80 MiB，封面最长边为 4096 像素。卡册预览保留比例，原始 PNG 保留完整封面和模组内容。
+
+## 开发者 · 延迟注册与私有卡池
+
+常规角色模组无需接入即可出现在卡册。若要按需加载并隔离角色内容，在项目中引用 `CharaLib.dll`，并在原模组清单中加入依赖：
+
+```json
+{"dependencies": [{"id": "CharaLib", "min_version": "0.3.0"}]}
+```
+
+从普通 `ModInitializer` 调用：
+
+```csharp
+using CharaLib;
+
+CharaLibApi.Register(new CharacterRegistration(
+    typeof(MyCharacter),
+    [typeof(MyCardPool), typeof(MyStarterCard), typeof(MyRareCard), typeof(MyPower)],
+    "我的角色")
+{
+    Description = "选人时展示的简介。",
+    Version = "1.0.0",
+    Cover = () => Godot.GD.Load<Godot.Texture2D>("res://my_mod/cover.png"),
+    Settings = MySettings.Build,
+    OnLoaded = character => MyLocalization.Load(character)
+});
+```
+
+- 声明角色独占的具体模型类型，包括专属卡池和被战斗、资源或存档引用的专属模型。角色类型会自动加入。每个模型须有公开的无参构造函数和唯一 ID。同一个类型只能归一个角色。共享模型可保留普通注册。
+- 启动和浏览卡册只读预览资料。选用时才创建模型并进入原生开局流程。换角色时，该角色的专属内容退出公开模型枚举和卡池，本进程继续保留已经创建的实例。重启可按存档里的角色 ID 恢复。
+- 使用自己的 `CardPoolModel`，通过 `GenerateAllCards` 或 `ModHelper.AddModelToPool` 填充。通过 `ModHelper` 添加的私有模型只允许进入同一注册项的池。作者继续实现角色的 C# 机制，并按角色给自己的全局补丁设置条件。普通模组主动改写的共享池仍由该模组管理。
+- `CharaLibApi.ApiVersion` 和 `RegisteredIds` 用于发现接口及角色。`SelectedCharacter`、`IsSelected<T>()` 用于角色条件。`GetCards<T>()` 返回可用角色的卡池快照，查询不会加载角色。
+- `Cover` 与 `Settings` 可在角色加载前调用。`Settings` 接收 Godot 容器，作者自行读写配置。`OnLoaded` 在模型首次创建后调用一次，可接入本地化和角色资源。复杂场景可启用 `SynchronousRunPreload`。已适配 BaseLib 3.4.9 的场景转换接口。
+- 同一个单角色程序集若同时发行成 SDK 模组与 PNG，请在模组初始化器内用 `if (!CharaLibApi.IsLoadingRoleCard)` 包住 `Register` 调用。PNG 导入时 CharaLib 会直接加载包内角色模型，其他必要初始化仍应执行。此属性从 CharaLib 0.3.1 开始可用。
+
+[可运行 SDK 示例](checks/fixtures/PrivateRoles.cs) · [公开 API](CharaLibApi.cs)
+
+## 开发者 · PNG 打包
+
+在同目录放置模组清单、同名 DLL 和可选 PCK。继续使用自己的 `CharacterModel`、卡池、`CardModel`、`PowerModel` 和 C# 战斗逻辑。稳定的模型 ID 和存档字段可以保持续局兼容。依赖由玩家按平常方式安装。
+
+- `--settings-entry Example.Bootstrap.BuildSettings` 指向包内的 `static void BuildSettings(Godot.Control host)`。CharaLib 传入一个纵向容器，作者可添加 Godot 控件，通过自己的逻辑读写设置。
+- `--description "角色简介"` 提供卡册详情文案。默认读取角色本地化。
+- `--after-models Example.Bootstrap.RegisterAfterLoad` 指向包内无参数的静态 `void` 方法，在模型和语言表就绪后调用。永世沙漏用此入口补本地化。
+- `--synchronous-run-preload` 为使用复杂场景的角色顺序预加载开局资源。永世沙漏已启用此选项。
+
+## 构建
+
+```powershell
+./build.ps1 -GameDir 'D:/SteamLibrary/steamapps/common/Slay the Spire 2' -Package
+dotnet build checks/CharacterCardProbe.csproj -c Release
+dotnet build checks/fixtures/SdkFixture.csproj -c Release -p:BaseLibDll='D:/mods/BaseLib/BaseLib.dll'
+```
+
+安装包提供 CharaLib、两种封面模板和 `pack.py`。源码的工具位于 `tools`。`checks/run.ps1` 可在专用游戏副本中运行 PNG、SDK、普通卡册和中断恢复测试，使用独立存档和模组目录。SDK 探针用到 BaseLib 与其兼容辅助模组。

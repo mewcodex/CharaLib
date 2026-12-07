@@ -1,0 +1,11 @@
+{
+  "id": "CharacterCardProbe",
+  "name": "Character Card Native Probe",
+  "author": "CharaLib",
+  "version": "0.1.0",
+  "min_game_version": "0.114.0",
+  "has_dll": true,
+  "has_pck": false,
+  "affects_gameplay": false,
+  "dependencies": [{"id": "CharaLib", "min_version": "0.3.1"}]
+}

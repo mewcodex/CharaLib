@@ -1,0 +1,14 @@
+{
+  "id": "SdkFixture",
+  "name": "CharaLib private character fixture",
+  "author": "CharaLib",
+  "version": "1.0.0",
+  "min_game_version": "0.114.0",
+  "has_dll": true,
+  "has_pck": false,
+  "affects_gameplay": true,
+  "dependencies": [
+    {"id": "BaseLib", "min_version": "3.4.9"},
+    {"id": "CharaLib", "min_version": "0.3.0"}
+  ]
+}

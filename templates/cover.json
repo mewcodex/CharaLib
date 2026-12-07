@@ -1,0 +1,18 @@
+{
+  "style": "cover",
+  "size": [750, 1050],
+  "title": "永世沙漏",
+  "subtitle": "AEONGLASS",
+  "tagline": "能操纵时间的不朽存在。",
+  "description": "运转时间资源，甚至能够在战斗开始前就消灭入侵者。",
+  "id": "AeonglassMod",
+  "author": "Local",
+  "version": "0.6.146",
+  "game": "0.114.0",
+  "hp": 84,
+  "cards": 96,
+  "artwork": "aeonglass-art.png",
+  "center": [0.66, 0.50],
+  "accent": "#c3a2e8",
+  "paper": "#f3f2ee"
+}

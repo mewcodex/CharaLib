@@ -1,0 +1,227 @@
+using Godot;
+using HarmonyLib;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Entities.Players;
+using MegaCrit.Sts2.Core.Factories;
+using MegaCrit.Sts2.Core.Logging;
+using MegaCrit.Sts2.Core.Modding;
+using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.Characters;
+using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary;
+using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
+using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
+using MegaCrit.Sts2.Core.Runs;
+using MegaCrit.Sts2.Core.Saves;
+using MegaCrit.Sts2.Core.Timeline;
+using MegaCrit.Sts2.Core.Timeline.Epochs;
+using MegaCrit.Sts2.Core.Unlocks;
+
+namespace CharaLib;
+
+internal static class AlbumChecks
+{
+    private static ModelId Amber => FixtureId("PrivateAmber");
+    private static ModelId Jade => FixtureId("PrivateJade");
+    private static ModelId AmberCard => FixtureId("AmberSkill");
+    private static ModelId JadeCard => FixtureId("JadeSkill");
+
+    private static ModelId FixtureId(string type) => ModelDb.GetId(ModManager.GetLoadedMods()
+        .Single(mod => mod.manifest?.id == "SdkFixture").assemblies.Single()
+        .GetType("CharaLibFixture." + type, throwOnError: true)!);
+
+    internal static async Task Run(NMainMenu menu, string mode)
+    {
+        var tree = menu.GetTree();
+        if (mode == "unsupported")
+        {
+            Probe.Check(!Harmony.GetAllPatchedMethods().Any(method =>
+                    Harmony.GetPatchInfo(method)?.Owners.Contains("chara-lib") == true),
+                "an unsupported game version installs none of the CharaLib patches");
+            Probe.Check(menu.GetNodeOrNull<Control>("ImportCharacterCard") == null,
+                "the native menu is available without CharaLib controls");
+            Log.Info("CHARALIB_ALBUM PASS unsupported");
+            return;
+        }
+        if (mode == "resume")
+        {
+            var save = SaveManager.Instance.LoadRunSave().SaveData;
+            Probe.Check(save?.Players.Single().CharacterId == Jade && CharaLibApi.SelectedCharacter?.Id == Jade,
+                "continue preview activated only the saved SDK role");
+            Probe.Check(ModelDb.GetByIdOrNull<CharacterModel>(Amber) == null, "other SDK role stays cold after restart");
+            var continuation = AccessTools.DeclaredMethod(typeof(NMainMenu), "OnContinueButtonPressedAsync");
+            await (Task)continuation.Invoke(menu, null)!;
+            var player = RunManager.Instance.DebugOnlyGetState()!.Players.Single();
+            Probe.Check(player.Character.Id == Jade && player.Deck.Cards.All(card => card.Id == JadeCard),
+                "native Continue restores the SDK character and its private deck");
+            Log.Info("CHARALIB_ALBUM PASS resume");
+            return;
+        }
+
+        var stack = menu.SubmenuStack;
+        if (mode == "preview")
+        {
+            foreach (var id in new[] { EpochModel.GetId<Silent1Epoch>(), EpochModel.GetId<Regent1Epoch>(),
+                EpochModel.GetId<Necrobinder1Epoch>(), EpochModel.GetId<Defect1Epoch>(), EpochModel.GetId<Fool1Epoch>() })
+                SaveManager.Instance.ObtainEpochOverride(id, EpochState.Revealed);
+        }
+        var screen = stack.GetSubmenuType<NCharacterSelectScreen>();
+        screen.InitializeSingleplayer();
+        stack.Push(screen);
+        var album = CharacterBook.Find(screen)!;
+        var size = (Control)album.FindChild("AlbumAnimatedColumns", true, false)!;
+        async Task Open()
+        {
+            album.EntryButton.EmitSignal(BaseButton.SignalName.Pressed);
+            await Probe.Until(tree, () => size.Scale.X >= .999f && size.Modulate.A >= .999f, "album fully opens");
+            var settings = (Control)album.FindChild("CharacterCardSettings", true, false)!;
+            var close = (Control)album.FindChild("CloseCharacterCardAlbum", true, false)!;
+            Probe.Check(settings.Size.Y is >= 52 and <= 57 && close.Size.Y is >= 52 and <= 57 &&
+                        settings.Size.X >= 104 && close.Size.X <= 58 && Mathf.IsEqualApprox(settings.Position.Y, close.Position.Y),
+                "settings and close remain compact and aligned independently of the title row");
+        }
+        async Task Pick(RuntimeCards.AlbumCard card)
+        {
+            Press(album, "AlbumCard_" + card.Id);
+            Press(album, "SelectAlbumCharacter");
+            await Probe.Until(tree, () => !album.Visible, "selection folds the album");
+            Probe.Check(Buttons(screen).Single(button => button.Character?.Id == card.ModelId).IsSelected,
+                $"native singleplayer selector uses {card.ModelId}");
+        }
+
+        await Open();
+        if (mode == "preview")
+        {
+            await Capture(tree, "initial");
+            var cards = RuntimeCards.Album.ToArray();
+            var aeonglass = cards.Single(card => card.ModelId.Entry == "PLAYABLE_AEONGLASS");
+            var chimera = cards.Single(card => card.ModelId.Entry.EndsWith("CHIMERA_CHARACTER", StringComparison.Ordinal));
+            Probe.Check(cards.Length == 2 && cards.All(card => card.Digest == null && card.Registration == null),
+                "the two installed mod characters alone have automatic cards");
+            foreach (var card in cards)
+            {
+                Probe.Check(!Buttons(screen).Single(button => button.Character?.Id == card.ModelId).Visible,
+                    $"{card.Title} no longer occupies a native bottom slot");
+                var tile = album.FindChild("AlbumCard_" + card.Id, true, false)!;
+                var portrait = tile.FindChild("DefaultPortrait", true, false) as TextureRect;
+                var paper = tile.FindChild("DefaultCardPaper", true, false) as ColorRect;
+                var title = tile.FindChild("DefaultCoverTitle", true, false) as Label;
+                var vertical = card.Title.Any(c => c is >= '\u3400' and <= '\u9fff');
+                Probe.Check(portrait?.Texture != null && paper?.Size.Y is >= 47 and <= 52 &&
+                            portrait.StretchMode == TextureRect.StretchModeEnum.KeepAspectCovered &&
+                            title?.Text.Replace("\n", "") == card.Title &&
+                            title.Text.Contains('\n') == vertical &&
+                            Mathf.IsEqualApprox(title.Position.X - portrait.Position.X, 11),
+                    $"{card.Title} follows the A cover's title, full-art and narrow information layout " +
+                    $"(portrait {portrait?.Size}, paper {paper?.Size}, title offset {title?.Position})");
+            }
+            Probe.Check(Buttons(screen).Any(button => button.Character is Ironclad && button.Visible),
+                "vanilla roles are still available from their native buttons");
+            var defect = ModelDb.Character<Defect>();
+            Probe.Check(defect.CardPool.AllCards.Any(card => card.GetType().Assembly.GetName().Name!
+                    .Equals("defUltimate", StringComparison.OrdinalIgnoreCase)),
+                "defUltimate remains applied to the native Defect card pool");
+            await Pick(aeonglass);
+            await Capture(tree, "folded");
+            await CaptureCharacterArtwork(tree, screen);
+            await Open();
+            await Capture(tree, "aeonglass");
+            Press(album, "ViewAllRoleCards");
+            await Capture(tree, "pool");
+            Probe.Cancel();
+            await Probe.Until(tree, () => !CharaDialog.AnyOpen(album), "keyboard cancel closes an open catalogue dialog");
+            Press(album, "AlbumCard_" + chimera.Id);
+            await Capture(tree, "chimera");
+            await Pick(chimera);
+            foreach (var card in defect.CardPool.AllCards)
+                SaveManager.Instance.Progress.MarkCardAsSeen(card.Id);
+            var library = stack.GetSubmenuType<NCardLibrary>();
+            stack.Push(library);
+            var filter = library.GetNode<NCardPoolFilter>("%DefectPool");
+            filter.IsSelected = true;
+            AccessTools.DeclaredMethod(typeof(NCardLibrary), "UpdateCardPoolFilter").Invoke(library, [filter]);
+            await Capture(tree, "defultimate");
+            Log.Info("CHARALIB_ALBUM PASS preview");
+            return;
+        }
+
+        Probe.Check(CharaLibApi.RegisteredIds.ToHashSet().SetEquals([Amber, Jade]), "the SDK registers both roles");
+        Probe.Check(ModelDb.GetByIdOrNull<CharacterModel>(Amber) == null &&
+                    ModelDb.GetByIdOrNull<CharacterModel>(Jade) == null &&
+                    !ModelDb.AllAbstractModelSubtypes.Any(type => type.Assembly.GetName().Name == "SdkFixture"),
+            "the installed SDK assembly contributes no character or card model at startup");
+        var entries = RuntimeCards.Album.ToDictionary(card => card.ModelId);
+        Probe.Check(entries[Amber].Character == null && entries[Jade].Character == null,
+            "opening the catalogue does not instantiate either character");
+        Press(album, "CharacterCardSettings");
+        var settings = album.GetNode<CharaDialog>("AlbumSettingsDialog");
+        Probe.Check(settings.FindChild("FixtureSetting", true, false) is CheckButton && entries[Amber].Character == null,
+            "settings provider works while its role is cold");
+        settings.PrimaryButton.EmitSignal(BaseButton.SignalName.Pressed);
+        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+
+        await Pick(entries[Amber]);
+        CheckPools(Amber, AmberCard, JadeCard);
+        await Open();
+        await Pick(entries[Jade]);
+        CheckPools(Jade, JadeCard, AmberCard);
+        Buttons(screen).Single(button => button.Character is Ironclad).Select();
+        Probe.Check(CharaLibApi.SelectedCharacter == null &&
+                    !ModelDb.AllCards.Any(card => card.Id == AmberCard || card.Id == JadeCard),
+            "selecting a native character removes both warmed private pools");
+        await Open();
+        await Pick(entries[Jade]);
+        var character = CharaLibApi.SelectedCharacter!;
+        var startingPlayer = Player.CreateForNewRun(character, UnlockState.all, 1);
+        await NGame.Instance!.StartNewSingleplayerRun(startingPlayer, true, ActModel.GetDefaultList(), [],
+            "CHARALIBSDK", GameMode.Standard, false);
+        await SaveManager.Instance.SaveRun(null);
+        var reward = CardFactory.CreateForReward(startingPlayer, 1,
+            CardCreationOptions.ForRoom(startingPlayer, MegaCrit.Sts2.Core.Rooms.RoomType.Monster)).Single();
+        Probe.Check(reward.Card.Id == JadeCard && SaveManager.Instance.LoadRunSave().SaveData?.Players.Single().CharacterId == Jade,
+            "native run and reward generation use the selected private pool and save the character ID");
+        Log.Info("CHARALIB_ALBUM PASS sdk");
+    }
+
+    private static void CheckPools(ModelId role, ModelId expected, ModelId other)
+    {
+        Probe.Check(CharaLibApi.SelectedCharacter?.Id == role && ModelDb.AllCards.Any(card => card.Id == expected) &&
+                    !ModelDb.AllCards.Any(card => card.Id == other) &&
+                    !ModelDb.All.Any(model => model.Id == other) &&
+                    !ModelDb.AllSharedCardPools.Any(pool => pool.AllCardIds.Contains(expected) || pool.AllCardIds.Contains(other)),
+            $"public card and model registries expose only the selected SDK role {role}; shared pools stay clean");
+    }
+
+    private static IEnumerable<NCharacterSelectButton> Buttons(NCharacterSelectScreen screen) =>
+        screen.FindChildren("*", "", true, false).OfType<NCharacterSelectButton>();
+
+    private static void Press(Node parent, string name) =>
+        ((Button)(parent.FindChild(name, true, false) ??
+            throw new InvalidOperationException($"Button {name} not found"))).EmitSignal(BaseButton.SignalName.Pressed);
+
+    private static async Task Capture(SceneTree tree, string name)
+    {
+        var path = System.Environment.GetEnvironmentVariable("CHARALIB_CAPTURE_DIR");
+        if (path == null) return;
+        await tree.ToSignal(tree.CreateTimer(.7), SceneTreeTimer.SignalName.Timeout);
+        await tree.ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+        using var image = tree.Root.GetTexture().GetImage();
+        if (image.SavePng(Path.Combine(path, name + ".png")) != Error.Ok)
+            throw new IOException($"Could not capture {name}.");
+    }
+
+    private static async Task CaptureCharacterArtwork(SceneTree tree, NCharacterSelectScreen screen)
+    {
+        var backdrop = screen.GetNode<Control>("AnimatedBg");
+        var overlays = screen.GetChildren().OfType<CanvasItem>().Where(node => node.Visible && node != backdrop).ToArray();
+        foreach (var node in overlays) node.Hide();
+        try
+        {
+            await Capture(tree, "aeonglass-artwork");
+        }
+        finally
+        {
+            foreach (var node in overlays) node.Show();
+        }
+    }
+}
