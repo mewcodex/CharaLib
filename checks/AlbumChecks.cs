@@ -1,5 +1,6 @@
 using Godot;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.ControllerInput;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Factories;
@@ -105,6 +106,17 @@ internal static class AlbumChecks
         }
 
         var stack = menu.SubmenuStack;
+        if (mode == "settings")
+        {
+            var import = menu.GetNode<Button>(MainMenu.ImportEntryName);
+            var picker = menu.GetNode<FileDialog>("CharacterCardFile");
+            import.GrabFocus();
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            SendControllerAction(MegaInput.select);
+            await Probe.Until(tree, () => picker.Visible, "controller confirm opens the main menu card picker");
+            SendControllerAction(MegaInput.cancel);
+            await Probe.Until(tree, () => !picker.Visible, "controller cancel closes the main menu card picker");
+        }
         if (mode == "preview")
         {
             foreach (var id in new[] { EpochModel.GetId<Silent1Epoch>(), EpochModel.GetId<Regent1Epoch>(),
@@ -121,7 +133,20 @@ internal static class AlbumChecks
         var size = (Control)album.FindChild("AlbumAnimatedColumns", true, false)!;
         async Task Open()
         {
-            album.EntryButton.EmitSignal(BaseButton.SignalName.Pressed);
+            if (mode == "settings")
+            {
+                var previous = album.EntryButton.GetNode<Control>(album.EntryButton.FocusNeighborLeft);
+                previous.GrabFocus();
+                await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+                SendControllerAction(MegaInput.right);
+                await Probe.Until(tree, album.EntryButton.HasFocus, "the directional action reaches the album from the native row");
+                await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+                SendControllerAction(MegaInput.select);
+            }
+            else
+            {
+                album.EntryButton.EmitSignal(BaseButton.SignalName.Pressed);
+            }
             await Probe.Until(tree, () => size.Scale.X >= .999f && size.Modulate.A >= .999f, "album fully opens");
             var settings = (Control)album.FindChild("CharacterCardSettings", true, false)!;
             var close = (Control)album.FindChild("CloseCharacterCardAlbum", true, false)!;
@@ -259,7 +284,9 @@ internal static class AlbumChecks
         CharacterBook album, RuntimeCards.AlbumCard entry)
     {
         var tree = menu.GetTree();
-        Press(album, "AlbumCard_" + entry.Id);
+        var tile = (Button)album.FindChild("AlbumCard_" + entry.Id, true, false)!;
+        tile.GrabFocus();
+        SendControllerAction(MegaInput.select);
         await Capture(tree, "native-settings-character");
         await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
         var title = (Label)album.FindChild("AlbumCharacterTitle", true, false)!;
@@ -270,12 +297,25 @@ internal static class AlbumChecks
                     coverLines is >= 1 and <= 7 && cover.GetVisibleLineCount() == coverLines,
             $"the character name fits in the detail header ({title.GetVisibleLineCount()}/{titleLines}) " +
             $"and default cover ({cover.GetVisibleLineCount()}/{coverLines})");
-        Press(album, "CharacterCardSettings");
+        var settings = (Button)album.FindChild("CharacterCardSettings", true, false)!;
+        settings.GrabFocus();
+        SendControllerAction(MegaInput.select);
+        await Probe.Until(tree, () => CharaDialog.AnyOpen(album), "the controller confirm action opens character settings");
         var dialog = album.GetNode<CharaDialog>("AlbumSettingsDialog");
         Probe.Check(dialog.FindChild("OpenNativeCharacterSettings", true, false) is Button,
             "the card album discovers a visible BaseLib config for the ordinary installed mod");
+        var pageSelector = (OptionButton)dialog.Content.GetChild(0);
+        pageSelector.GrabFocus();
+        SendControllerAction(MegaInput.select);
+        await Probe.Until(tree, () => pageSelector.GetPopup().Visible, "controller confirm opens the settings role dropdown");
+        SendControllerAction(MegaInput.down);
+        SendControllerAction(MegaInput.select);
+        await Probe.Until(tree, () => !pageSelector.GetPopup().Visible, "controller confirm picks a settings role");
         await Capture(tree, "native-settings-entry");
-        Press(dialog, "OpenNativeCharacterSettings");
+        var openNative = (Button)dialog.FindChild("OpenNativeCharacterSettings", true, false)!;
+        openNative.GrabFocus();
+        SendControllerAction(MegaInput.select);
+        await Probe.Until(tree, () => menu.SubmenuStack.Peek() != screen, "controller confirm opens the native settings submenu");
         var native = menu.SubmenuStack.Peek()!;
         Probe.Check(native.GetType().FullName == "BaseLib.Config.UI.NModConfigSubmenu" && !album.Visible &&
                     !CharaDialog.AnyOpen(menu), "opening native settings leaves the exclusive album popup and selects BaseLib's submenu");
@@ -292,7 +332,14 @@ internal static class AlbumChecks
 
         CharaLibApi.RegisterSettings(entry.Character!.GetType(),
             host => host.AddChild(new CheckButton { Name = "OrdinaryProviderSetting", Text = "In-album setting" }));
-        Press(album, "CharacterCardSettings");
+        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        settings.GrabFocus();
+        Probe.Check(settings.HasFocus(), "the album can focus settings again after returning from the native submenu");
+        using var enter = new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = true };
+        Input.ParseInputEvent(enter);
+        using var enterRelease = new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter };
+        Input.ParseInputEvent(enterRelease);
+        await Probe.Until(tree, () => CharaDialog.AnyOpen(album), "keyboard Enter still opens settings");
         dialog = album.GetNode<CharaDialog>("AlbumSettingsDialog");
         var selector = (OptionButton)dialog.Content.GetChild(0);
         Probe.Check(dialog.FindChild("OrdinaryProviderSetting", true, false) is CheckButton &&
@@ -301,7 +348,23 @@ internal static class AlbumChecks
         Probe.Check(ModelDb.AllCharacters.Contains(entry.Character) && !RuntimeCards.HasHotModels &&
                     !CharaLibApi.RegisteredIds.Contains(entry.ModelId),
             "opening settings preserves the regular model registration without activating SDK or PNG models");
-        dialog.Dismiss();
+        SendControllerAction(MegaInput.cancel);
+        await Probe.Until(tree, () => !CharaDialog.AnyOpen(album) && settings.HasFocus(), "controller cancel restores focus to settings");
+        var pick = (Button)album.FindChild("SelectAlbumCharacter", true, false)!;
+        pick.GrabFocus();
+        SendControllerAction(MegaInput.select);
+        await Probe.Until(tree, () => !album.Visible, "controller confirm chooses the character and folds the album");
+        Probe.Check(album.EntryButton.HasFocus() &&
+                    Buttons(screen).Single(button => button.Character == entry.Character).IsSelected,
+            "controller selection restores focus to the native row and selects the same character");
+    }
+
+    private static void SendControllerAction(StringName action)
+    {
+        using var press = new InputEventAction { Action = action, Pressed = true };
+        using var release = new InputEventAction { Action = action, Pressed = false };
+        Input.ParseInputEvent(press);
+        Input.ParseInputEvent(release);
     }
 
     private static void CheckPools(ModelId role, ModelId expected, ModelId other)

@@ -81,6 +81,7 @@ internal static class PrivatePoolRegistration
 [HarmonyPatch(typeof(NMainMenu), nameof(NMainMenu._Ready))]
 internal static class MainMenu
 {
+    internal const string ImportEntryName = "ImportCharacterCard";
     internal const string UpdateEntryName = "OpenCharacterCardUpdates";
     private static readonly string[] CachedScreens =
     [
@@ -97,7 +98,7 @@ internal static class MainMenu
     private static void Postfix(NMainMenu __instance)
     {
         var menu = __instance;
-        var button = Button(Local("导入角色卡", "Import character card"), "ImportCharacterCard");
+        var button = Button(Local("导入角色卡", "Import character card"), ImportEntryName);
         menu.AddChild(button);
         button.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomRight);
         button.OffsetLeft = -286;
@@ -134,6 +135,9 @@ internal static class MainMenu
                 string.Join("\n\n", RuntimeCards.RestoreErrors), new Vector2I(810, 460))).CallDeferred();
         }
     }
+
+    internal static bool OwnsEntry(NMainMenu menu, Control? focus) =>
+        focus != null && focus.GetParent() == menu && (focus.Name == ImportEntryName || focus.Name == UpdateEntryName);
 
     internal static CharacterModel Import(NMainMenu menu, CharacterCard card)
     {

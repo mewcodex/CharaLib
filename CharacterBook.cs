@@ -90,11 +90,16 @@ internal static class CharacterBookKeys
             __instance.GetViewport().SetInputAsHandled();
             return false;
         }
-        if (__instance.MainMenu?.SubmenuStack?.Peek() is not NCharacterSelectScreen screen ||
-            CharacterBook.Find(screen) is not { Visible: true } book)
-            return true;
+        if (__instance.MainMenu is not { } menu) return true;
+        var book = menu.SubmenuStack?.Peek() is NCharacterSelectScreen screen ? CharacterBook.Find(screen) : null;
+        var viewport = menu.GetViewport();
+        var focus = viewport.GuiGetFocusOwner();
+        if ((book?.ContainsFocus(focus) == true || MainMenu.OwnsEntry(menu, focus)) &&
+            CharaDialog.RouteConfirm(viewport, inputEvent))
+            return false;
+        if (book is not { Visible: true }) return true;
         if (!CharaDialog.HandleBack(inputEvent, book.Close)) return true;
-        screen.GetViewport().SetInputAsHandled();
+        viewport.SetInputAsHandled();
         return false;
     }
 }
@@ -533,6 +538,9 @@ internal sealed class CharacterBook : ColorRect
         var focused = _current == null ? _import : _tiles.GetValueOrDefault(_current.Id) ?? _import;
         CharaStyle.Focus(focused);
     }
+
+    internal bool ContainsFocus(Control? focused) =>
+        focused == _entry || focused == _handle || (Visible && focused != null && IsAncestorOf(focused));
 
     private void OnBackdropInput(InputEvent inputEvent)
     {
@@ -1234,6 +1242,18 @@ internal sealed class CharacterBook : ColorRect
         dialog.Content.AddChild(options);
         dialog.Content.AddChild(content);
         foreach (var page in providers) options.AddItem(page.Title);
+        var roleMenu = options.GetPopup();
+        roleMenu.WindowInput += inputEvent =>
+        {
+            if (!CharaDialog.NeedsConfirmRouting(inputEvent, allowEnter: true)) return;
+            roleMenu.SetInputAsHandled();
+            var item = roleMenu.GetFocusedItem();
+            if (!inputEvent.IsPressed() || inputEvent.IsEcho() || item < 0 || roleMenu.IsItemDisabled(item)) return;
+            roleMenu.Hide();
+            if (item == options.Selected) return;
+            options.Select(item);
+            options.EmitSignal(OptionButton.SignalName.ItemSelected, item);
+        };
 
         void Render(int index)
         {

@@ -6,6 +6,7 @@ namespace CharaLib;
 internal sealed class CharaDialog : Window
 {
     private const string WindowGroup = "CharaLibWindows";
+    private static readonly StringName UiAccept = "ui_accept";
     private static readonly HashSet<(int Device, string Key)> CapturedBackKeys = [];
     private readonly Button _defaultFocus;
     private readonly Button _close;
@@ -144,6 +145,32 @@ internal sealed class CharaDialog : Window
         return HandleBack(inputEvent, () => active.EmitSignal(Window.SignalName.CloseRequested));
     }
 
+    // Steam Input sends the game's ui_select action. Godot widgets listen for ui_accept.
+    internal static bool NeedsConfirmRouting(InputEvent inputEvent, bool allowEnter = false) =>
+        !inputEvent.IsAction(UiAccept) && (inputEvent.IsAction(MegaInput.select) ||
+            allowEnter && inputEvent is InputEventKey { AltPressed: false, CtrlPressed: false,
+                MetaPressed: false, ShiftPressed: false } key &&
+            (key.Keycode is Key.Enter or Key.KpEnter ||
+                (key.Keycode == Key.None && key.PhysicalKeycode is Key.Enter or Key.KpEnter)));
+
+    internal static bool RouteConfirm(Viewport viewport, InputEvent inputEvent)
+    {
+        var focus = viewport.GuiGetFocusOwner();
+        if (!NeedsConfirmRouting(inputEvent, focus is BaseButton or ItemList)) return false;
+        viewport.SetInputAsHandled();
+        if (inputEvent.IsEcho()) return true;
+        var pressed = inputEvent.IsPressed();
+        var device = inputEvent.Device;
+        Callable.From(() =>
+        {
+            if (!IsInstanceValid(viewport) || !viewport.IsInsideTree() ||
+                viewport is Window { Visible: false } || focus != viewport.GuiGetFocusOwner()) return;
+            using var translated = new InputEventAction { Action = UiAccept, Device = device, Pressed = pressed };
+            viewport.PushInput(translated, true);
+        }).CallDeferred();
+        return true;
+    }
+
     internal static bool HandleBack(InputEvent inputEvent, Action dismiss)
     {
         if (ConsumeBackRelease(inputEvent)) return true;
@@ -195,6 +222,7 @@ internal sealed class CharaDialog : Window
     internal static CanvasLayer AddBackdrop(Node host, Window window)
     {
         window.AddToGroup(WindowGroup);
+        window.WindowInput += inputEvent => RouteConfirm(window, inputEvent);
         var backdrop = new CanvasLayer { Layer = 105, Visible = window.Visible };
         host.AddChild(backdrop);
         var shade = new ColorRect
