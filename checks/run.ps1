@@ -11,7 +11,7 @@ param(
     [switch]$Restore,
     [switch]$Render,
     [switch]$AllCards,
-    [ValidateSet('Png','Sdk','Preview','Recovery','Unsupported','Archive','ArchiveDependency','Update','External')]
+    [ValidateSet('Png','Sdk','Preview','Recovery','Unsupported','Archive','ArchiveDependency','Update','External','Settings')]
     [string]$Mode = 'Png',
     [switch]$SmallWindow,
     [ValidateRange(30, 300)]
@@ -43,8 +43,8 @@ if ($Mode -eq 'Update' -and (!$UpdateCheck -or !$UpdateFixture -or
     !(Test-Path -LiteralPath $UpdateFixture -PathType Container) -or ($Restore -eq ($UpdateCheck -eq 'Queue')))) {
     throw 'Update requires -UpdateFixture and -UpdateCheck. Use -Restore after Queue.'
 }
-if ($FourByThree -and (!$Render -or $Mode -notin 'Png','Preview','Update')) {
-    throw 'FourByThree requires -Render and Png, Preview, or Update mode.'
+if ($FourByThree -and (!$Render -or $Mode -notin 'Png','Preview','Update','Settings')) {
+    throw 'FourByThree requires -Render and Png, Preview, Update, or Settings mode.'
 }
 $project = Split-Path $PSScriptRoot
 $libraryDll = if ($ArtifactsPath) { "$ArtifactsPath/bin/CharaLib/release/CharaLib.dll" } else { "$project/bin/Release/net9.0/CharaLib.dll" }
@@ -66,6 +66,7 @@ $albumCheck = switch ($Mode) {
     ArchiveDependency { 'archive-dependency' }
     Update { "update-$($UpdateCheck.ToLowerInvariant())" }
     External { 'external' }
+    Settings { 'settings' }
 }
 $size = if ($FourByThree) { @{X=1280;Y=960} } elseif ($Mode -eq 'Preview' -and !$SmallWindow) {
     @{X=1920;Y=1080}
@@ -101,10 +102,17 @@ if ($Mode -eq 'Sdk') {
     $sdkDll = if ($ArtifactsPath) { "$ArtifactsPath/bin/SdkFixture/release/SdkFixture.dll" } else { "$PSScriptRoot/fixtures/bin/Release/net9.0/SdkFixture.dll" }
     Copy-Item -LiteralPath "$PSScriptRoot/fixtures/SdkFixture.json",$sdkDll -Destination "$Runtime/mods/SdkFixture"
 }
+if ($Mode -eq 'Settings') {
+    $settingsFixture = "$PSScriptRoot/fixtures/settings"
+    $fixtureDll = if ($ArtifactsPath) { "$ArtifactsPath/bin/SettingsFixture/release/SettingsFixture.dll" } else { "$settingsFixture/bin/Release/net9.0/SettingsFixture.dll" }
+    $fixtureDir = New-Item -ItemType Directory -Force -Path "$Runtime/mods/SettingsFixture"
+    Copy-Item -LiteralPath "$settingsFixture/SettingsFixture.json",$fixtureDll -Destination $fixtureDir.FullName
+}
 $allowed = @('BaseLib','CharaLib','CharacterCardProbe')
 if ($Mode -eq 'Sdk') { $allowed += 'SdkFixture' }
 if ($Mode -eq 'Preview') { $allowed += 'AeonglassMod','Chimera','AutoAnthony','defUltimate' }
 if ($Mode -eq 'External') { $allowed += 'Mathematician' }
+if ($Mode -eq 'Settings') { $allowed += @('Mathematician','SettingsFixture') }
 if ($packs | Where-Object { $_ -notin $allowed }) { throw 'Unexpected normal mod in the smoke directory.' }
 "[application]`nconfig/use_custom_user_dir=true`nconfig/custom_user_dir_name=`"$profile`"" |
     Set-Content -LiteralPath "$Runtime/override.cfg" -Encoding utf8NoBOM
@@ -112,7 +120,7 @@ if ($packs | Where-Object { $_ -notin $allowed }) { throw 'Unexpected normal mod
 $log = [IO.Path]::GetFullPath("$Runtime/logs/$profile-$phase.log")
 $role = if ($SampleFile) { (Resolve-Path -LiteralPath $SampleFile).Path } else { [IO.Path]::GetFullPath("$project/dist/cards/$Sample.png") }
 $capture = "$Runtime/logs/$profile"
-if ($Mode -eq 'Preview') {
+if ($Mode -in 'Preview','Settings') {
     New-Item -ItemType Directory -Force -Path $capture | Out-Null
 }
 $arguments = @('--force-steam','off','--log-file',"`"$log`"")
@@ -130,7 +138,7 @@ $process = Start-Process -FilePath $exe -WorkingDirectory $Runtime -ArgumentList
             ($Mode -eq 'Update' -and $UpdateCheck -eq 'Manage'))) { "$log.png" } else { $null }
         CHARACTER_CARD_TEST_ALBUM = [string][int]$AllCards.IsPresent
         CHARALIB_ALBUM_CHECK = $albumCheck
-        CHARALIB_CAPTURE_DIR = if ($Mode -eq 'Preview') { $capture } else { $null }
+        CHARALIB_CAPTURE_DIR = if ($Mode -in 'Preview','Settings') { $capture } else { $null }
         CHARALIB_RECOVERY_CARD = if ($Mode -eq 'Recovery') { $role } else { $null }
         CHARALIB_WITHOUT_BASELIB = [string][int]$WithoutBaseLib.IsPresent
         CHARALIB_ARCHIVED_RUN = [string][int]$ArchiveForContinue.IsPresent

@@ -8,6 +8,7 @@
     <BaseLibDll Condition="'$(BaseLibDll)' == ''">$(GameDir)\..\..\workshop\content\2868840\3737335127\BaseLib\BaseLib.dll</BaseLibDll>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="settings\**\*.cs" />
     <ProjectReference Include="../../CharaLib.csproj" Private="false" />
     <Reference Include="sts2" HintPath="$(GameData)\sts2.dll" Private="false" />
     <Reference Include="GodotSharp" HintPath="$(GameData)\GodotSharp.dll" Private="false" />

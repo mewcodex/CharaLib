@@ -139,7 +139,7 @@ internal static class AlbumChecks
         }
 
         await Open();
-        if (mode == "external")
+        if (mode is "external" or "settings")
         {
             var external = RuntimeCards.Album.Single(card => card.Id.StartsWith("mod_", StringComparison.Ordinal));
             Probe.Check(external.Registration == null && external.Digest == null && external.Character != null &&
@@ -153,6 +153,12 @@ internal static class AlbumChecks
             Probe.Check(!Buttons(screen).Single(button => button.Character == external.Character).Visible &&
                         Buttons(screen).Any(button => button.Character is Ironclad && button.Visible),
                 "CharaLib moves the mod role into the album and keeps the native character buttons visible");
+            if (mode == "settings")
+            {
+                await CheckNativeSettings(menu, screen, album, external);
+                Log.Info("CHARALIB_ALBUM PASS settings");
+                return;
+            }
             await Pick(external);
             Log.Info("CHARALIB_ALBUM PASS external");
             return;
@@ -247,6 +253,55 @@ internal static class AlbumChecks
         Probe.Check(reward.Card.Id == JadeCard && SaveManager.Instance.LoadRunSave().SaveData?.Players.Single().CharacterId == Jade,
             "native run and reward generation use the selected private pool and save the character ID");
         Log.Info("CHARALIB_ALBUM PASS sdk");
+    }
+
+    private static async Task CheckNativeSettings(NMainMenu menu, NCharacterSelectScreen screen,
+        CharacterBook album, RuntimeCards.AlbumCard entry)
+    {
+        var tree = menu.GetTree();
+        Press(album, "AlbumCard_" + entry.Id);
+        await Capture(tree, "native-settings-character");
+        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        var title = (Label)album.FindChild("AlbumCharacterTitle", true, false)!;
+        var cover = (Label)album.FindChild("DefaultCoverTitle", true, false)!;
+        var titleLines = title.GetLineCount();
+        var coverLines = cover.GetLineCount();
+        Probe.Check(titleLines is >= 1 and <= 2 && title.GetVisibleLineCount() == titleLines &&
+                    coverLines is >= 1 and <= 7 && cover.GetVisibleLineCount() == coverLines,
+            $"the character name fits in the detail header ({title.GetVisibleLineCount()}/{titleLines}) " +
+            $"and default cover ({cover.GetVisibleLineCount()}/{coverLines})");
+        Press(album, "CharacterCardSettings");
+        var dialog = album.GetNode<CharaDialog>("AlbumSettingsDialog");
+        Probe.Check(dialog.FindChild("OpenNativeCharacterSettings", true, false) is Button,
+            "the card album discovers a visible BaseLib config for the ordinary installed mod");
+        await Capture(tree, "native-settings-entry");
+        Press(dialog, "OpenNativeCharacterSettings");
+        var native = menu.SubmenuStack.Peek()!;
+        Probe.Check(native.GetType().FullName == "BaseLib.Config.UI.NModConfigSubmenu" && !album.Visible &&
+                    !CharaDialog.AnyOpen(menu), "opening native settings leaves the exclusive album popup and selects BaseLib's submenu");
+        var toggle = (CheckButton)native.FindChild("NativeSettingsTestToggle", true, false)!;
+        Probe.Check(toggle != null && !toggle.ButtonPressed, "BaseLib opens the selected mod's own config panel");
+        toggle!.ButtonPressed = true;
+        menu.SubmenuStack.Pop();
+        await Probe.Until(tree, () => ReferenceEquals(menu.SubmenuStack.Peek(), screen) && album.IsOpen,
+            "closing native settings returns to the role card album");
+        var path = ProjectSettings.GlobalizePath("user://mod_configs/CharaLibSettingsSmoke.cfg");
+        using var saved = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(path));
+        Probe.Check(bool.Parse(saved.RootElement.GetProperty("FixtureEnabled").GetString()!),
+            "the native BaseLib save writes the setting on return");
+
+        CharaLibApi.RegisterSettings(entry.Character!.GetType(),
+            host => host.AddChild(new CheckButton { Name = "OrdinaryProviderSetting", Text = "In-album setting" }));
+        Press(album, "CharacterCardSettings");
+        dialog = album.GetNode<CharaDialog>("AlbumSettingsDialog");
+        var selector = (OptionButton)dialog.Content.GetChild(0);
+        Probe.Check(dialog.FindChild("OrdinaryProviderSetting", true, false) is CheckButton &&
+                    dialog.FindChild("OpenNativeCharacterSettings", true, false) == null && selector.ItemCount == 1,
+            "the explicit settings provider appears inside the album and takes priority over the BaseLib shortcut");
+        Probe.Check(ModelDb.AllCharacters.Contains(entry.Character) && !RuntimeCards.HasHotModels &&
+                    !CharaLibApi.RegisteredIds.Contains(entry.ModelId),
+            "opening settings preserves the regular model registration without activating SDK or PNG models");
+        dialog.Dismiss();
     }
 
     private static void CheckPools(ModelId role, ModelId expected, ModelId other)

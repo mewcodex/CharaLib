@@ -9,7 +9,7 @@ A single-player character album and modding SDK for Slay the Spire 2 on Windows 
 1. 从 [GitHub Releases](https://github.com/mewcodex/CharaLib/releases) 下载安装包，将其中的 `mods/CharaLib` 目录复制到游戏 `mods`，然后在游戏内启用。从 CharacterCardLib 升级时，请关闭旧版，CharaLib 会读取原收藏。
 2. 有独立角色的已安装模组会自动生成 A 版封面卡，使用该模组提供的原生选人头像，并保留原有卡池与机制。只修改原版角色的模组仍从原版角色入口生效。普通模组版和同一角色的 PNG 版请择一使用。CharaLib 本身无需 BaseLib，各角色的依赖由作者指定。
 3. 在单人选人界面点「卡册」，把原始 PNG 拖入游戏窗口，或点「导入角色卡」。确认信任作者后，卡册显示角色、初始遗物、卡牌预览和卡池构成。点「选用这张卡」收起卡册，再用原版确认键开局。主菜单也可导入。
-4. 右上角「设置」列出提供设置的角色。完整卡池可按名称搜索。「移出卡册」会隐藏角色，点「已移出」可浏览封面或放回。归档角色在重启后按需加载，例如继续该角色的存档，或载入依赖它的角色。同一份代码和资源重新打包成不同封面时，可重新导入切换封面。
+4. 右上角「设置」列出提供设置的角色。普通角色模组若已登记 BaseLib 设置，可直接跳到该模组的原生设置页，返回后回到卡册。完整卡池可按名称搜索。「移出卡册」会隐藏角色，点「已移出」可浏览封面或放回。归档角色在重启后按需加载，例如继续该角色的存档，或载入依赖它的角色。同一份代码和资源重新打包成不同封面时，可重新导入切换封面。
 
 角色 DLL 以普通模组的权限在游戏进程中运行，首次导入需要确认。分享时发送原始文件，重新编码可能丢掉角色数据。载入 PNG 或激活 SDK 角色后，本次游戏进程的多人入口会停用。把角色归档并重启后，可在归档角色尚未加载时进入多人。
 
@@ -68,6 +68,7 @@ CharaLibApi.Register(new CharacterRegistration(
 - 使用自己的 `CardPoolModel`，通过 `GenerateAllCards` 或 `ModHelper.AddModelToPool` 填充。通过 `ModHelper` 添加的私有模型只允许进入同一注册项的池。作者继续实现角色的 C# 机制，并按角色给自己的全局补丁设置条件。普通模组主动改写的共享池仍由该模组管理。
 - `CharaLibApi.ApiVersion` 和 `RegisteredIds` 用于发现接口及角色。`SelectedCharacter`、`IsSelected<T>()` 用于角色条件。`GetCards<T>()` 返回可用角色的卡池快照，查询不会加载角色。
 - `Cover` 与 `Settings` 可在角色加载前调用。`Settings` 接收 Godot 容器，作者自行读写配置。`OnLoaded` 在模型首次创建后调用一次，可接入本地化和角色资源。复杂场景可启用 `SynchronousRunPreload`。已适配 BaseLib 3.4.9 的场景转换接口。
+- 普通模组可在初始化器调用 `CharaLibApi.RegisterSettings(typeof(MyCharacter), MySettings.Build)`，从 v0.3.6 起为已有角色添加卡册设置面板。此接口保留角色和卡池的原注册方式。面板接收 Godot 容器，作者通过自己的配置逻辑保存。若模组已有可见的 BaseLib 设置，卡册也可跳转到它。
 - 同一个单角色程序集若同时发行成 SDK 模组与 PNG，请在模组初始化器内用 `if (!CharaLibApi.IsLoadingRoleCard)` 包住 `Register` 调用。PNG 导入时 CharaLib 会直接加载包内角色模型，其他必要初始化仍应执行。此属性从 CharaLib 0.3.1 开始可用。
 
 [可运行 SDK 示例](checks/fixtures/PrivateRoles.cs) · [公开 API](CharaLibApi.cs)

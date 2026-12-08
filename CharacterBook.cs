@@ -10,6 +10,7 @@ using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Pooling;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
+using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 using static CharaLib.CharaStyle;
 
 namespace CharaLib;
@@ -354,9 +355,14 @@ internal sealed class CharacterBook : ColorRect
         var heading = new HBoxContainer();
         heading.AddThemeConstantOverride("separation", 10);
         right.AddChild(heading);
-        _characterName = Heading("", 60);
+        _characterName = Heading("", 52);
+        _characterName.Name = "AlbumCharacterTitle";
         _characterName.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _characterName.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        _characterName.MaxLinesVisible = 2;
+        _characterName.VerticalAlignment = VerticalAlignment.Center;
         _characterName.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+        _characterName.Resized += FitCharacterTitle;
         heading.AddChild(_characterName);
         var settings = Button(Local("⚙ 设置", "⚙ Settings"), "CharacterCardSettings");
         settings.CustomMinimumSize = new Vector2(110, ControlHeight);
@@ -947,12 +953,19 @@ internal sealed class CharacterBook : ColorRect
         caption.AddThemeColorOverride("font_shadow_color", new Color("060913b0"));
         caption.AddThemeConstantOverride("shadow_offset_y", 2);
         caption.AddThemeConstantOverride("line_spacing", -5);
+        if (!vertical)
+        {
+            caption.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+            caption.MaxLinesVisible = 2;
+            caption.Resized += () => FitTitleFont(caption, 25, 19);
+        }
         caption.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
         AddCoverLayer(art, caption, LayoutPreset.TopWide);
         caption.OffsetLeft = 11;
         caption.OffsetRight = -14;
         caption.OffsetTop = 32;
         caption.OffsetBottom = 223;
+        if (!vertical) FitTitleFont(caption, 25, 19);
 
         var foil = new ColorRect { Color = accent };
         AddCoverLayer(art, foil, LayoutPreset.BottomWide);
@@ -1041,11 +1054,13 @@ internal sealed class CharacterBook : ColorRect
             if (selected) style.SetBorderWidthAll(3);
             tile.AddThemeStyleboxOverride("normal", style);
         }
+        _characterName.Text = _current == null ? Local("角色详情", "Character details") : SafeTitle(_current);
+        _characterName.TooltipText = _current == null ? "" : _characterName.Text;
+        FitCharacterTitle();
         try { RenderCharacterDetails(); }
         catch (Exception error)
         {
             Log.Warn($"[CharaLib] Details for {_current?.Id}: {error}");
-            _characterName.Text = _current == null ? "" : SafeTitle(_current);
             _stats.Text = "";
             _description.Text = Local("此角色的预览暂时不可用。", "A preview is unavailable for this character.");
             _description.Visible = true;
@@ -1058,12 +1073,30 @@ internal sealed class CharacterBook : ColorRect
         }
     }
 
+    private void FitCharacterTitle()
+    {
+        FitTitleFont(_characterName, 52, 38);
+        var lines = Math.Clamp(_characterName.GetLineCount(), 1, _characterName.MaxLinesVisible);
+        var lineSpacing = _characterName.GetThemeConstant("line_spacing");
+        var height = lines * _characterName.GetLineHeight() + (lines - 1) * lineSpacing + 4;
+        _characterName.CustomMinimumSize = new Vector2(0, height);
+    }
+
+    private static void FitTitleFont(Label label, int largestSize, int smallestSize)
+    {
+        if (label.Size.X <= 0) return;
+        for (var size = largestSize; size >= smallestSize; size--)
+        {
+            label.AddThemeFontSizeOverride("font_size", size);
+            if (label.GetLineCount() <= label.MaxLinesVisible) break;
+        }
+    }
+
     private void RenderCharacterDetails()
     {
         var hidden = _current != null && RuntimeCards.IsHidden(_current);
         var role = _current?.Character;
         var collection = PoolCards();
-        _characterName.Text = _current == null ? Local("角色详情", "Character details") : SafeTitle(_current);
         _stats.Text = role == null ? (_current == null ? "" : hidden
             ? Local("放回卡册后可查看卡池", "Restore this card to view its card pool")
             : Local("选用后加载角色和卡池", "Character loads on selection")) :
@@ -1177,7 +1210,14 @@ internal sealed class CharacterBook : ColorRect
     {
         if (!_opening || CharaDialog.AnyOpen(this)) return;
         var dialog = new CharaDialog("AlbumSettingsDialog", Local("角色设置", "Character settings"));
-        var providers = RuntimeCards.Album.Where(card => card.Settings != null).ToArray();
+        var cards = RuntimeCards.Album.ToArray();
+        var native = BaseLibCharacterSettings.Find(cards);
+        var providers = cards.Where(card => card.Settings != null)
+            .Select(card => new SettingsPage(SafeTitle(card), [card.Id], card.Settings, null))
+            .Concat(native.GroupBy(match => match.Value.ModId, StringComparer.OrdinalIgnoreCase)
+                .Select(group => new SettingsPage(group.First().Value.Title, group.Select(match => match.Key).ToArray(),
+                    null, group.First().Value)))
+            .OrderBy(page => page.Title, StringComparer.CurrentCultureIgnoreCase).ToArray();
         if (providers.Length == 0)
         {
             dialog.AddMessage(Local("卡册里的角色暂未提供设置。", "The characters in your album don't provide settings yet."));
@@ -1193,15 +1233,28 @@ internal sealed class CharacterBook : ColorRect
         var content = new VBoxContainer();
         dialog.Content.AddChild(options);
         dialog.Content.AddChild(content);
-        foreach (var card in providers) options.AddItem(SafeTitle(card));
+        foreach (var page in providers) options.AddItem(page.Title);
 
         void Render(int index)
         {
             ClearChildren(content);
-            try { providers[index].Settings!(content); }
+            var page = providers[index];
+            if (page.Native is { } external)
+            {
+                var message = Text(Local("此模组通过 BaseLib 的设置页面保存选项。",
+                    "This mod saves its options through the BaseLib settings screen."), BodySize, Muted);
+                message.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+                content.AddChild(message);
+                var open = Button(Local("打开模组设置", "Open mod settings"), "OpenNativeCharacterSettings");
+                open.SizeFlagsHorizontal = SizeFlags.ShrinkBegin;
+                open.Pressed += () => OpenBaseLibSettings(dialog, external);
+                content.AddChild(open);
+                return;
+            }
+            try { page.Build!(content); }
             catch (Exception error)
             {
-                Log.Error($"[CharaLib] Settings for {providers[index].Id}: {error}");
+                Log.Error($"[CharaLib] Settings for {page.Title}: {error}");
                 ClearChildren(content);
                 var failure = Text(Local("这个角色的设置暂时无法打开。", "This character's settings couldn't be opened."),
                     BodySize, Muted);
@@ -1210,10 +1263,49 @@ internal sealed class CharacterBook : ColorRect
             }
         }
         options.ItemSelected += index => Render((int)index);
-        var current = Array.FindIndex(providers, provider => provider.Id == _current?.Id);
+        var current = Array.FindIndex(providers, provider => provider.CardIds.Contains(_current?.Id));
         options.Select(Math.Max(current, 0));
         dialog.ShowWithin(this, new Vector2I(820, 446), options);
         Render(options.Selected);
+    }
+
+    private sealed record SettingsPage(string Title, string[] CardIds, Action<Control>? Build, BaseLibCharacterSettings? Native);
+
+    private void OpenBaseLibSettings(CharaDialog dialog, BaseLibCharacterSettings settings)
+    {
+        if (NGame.Instance?.MainMenu is not { } menu || menu.SubmenuStack.Peek() != _screen) return;
+        var current = _current;
+        var stack = menu.SubmenuStack;
+        dialog.Dismiss();
+        Dismiss();
+        try
+        {
+            settings.Open(stack);
+            stack.StackModified += ReturnToAlbum;
+        }
+        catch (Exception error)
+        {
+            Log.Error($"[CharaLib] BaseLib settings for {settings.ModId}: {error}");
+            Reopen();
+            CharaDialog.Message(this, "CharacterSettingsError",
+                Local("无法打开模组设置", "Couldn't open mod settings"), error.GetBaseException().Message);
+        }
+
+        void ReturnToAlbum()
+        {
+            var top = stack.Peek();
+            if (top != _screen && top != null) return;
+            stack.StackModified -= ReturnToAlbum;
+            if (top == _screen) Callable.From(Reopen).CallDeferred();
+        }
+
+        void Reopen()
+        {
+            if (!IsInstanceValid(this) || !IsInsideTree() || stack.Peek() != _screen) return;
+            Open();
+            _current = current;
+            Refresh(revealCurrent: true);
+        }
     }
 
     private CardModel[] PoolCards() => _current?.Character?.CardPool.AllCards.DistinctBy(card => card.Id).ToArray() ?? [];

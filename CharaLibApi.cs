@@ -21,7 +21,8 @@ public sealed record CharacterRegistration(
 /// <summary>Character-only registration and read-only lookups for STS2 mods.</summary>
 public static class CharaLibApi
 {
-    public const int ApiVersion = 1;
+    public const int ApiVersion = 2;
+    private static readonly Dictionary<Type, Action<Control>> SettingsProviders = [];
 
     /// <summary>
     /// True on the thread running a PNG role card's mod initializer. A single-role provider can skip
@@ -31,6 +32,23 @@ public static class CharaLibApi
 
     /// <summary>Register during your ModInitializer. Models contains your character's private, concrete model types.</summary>
     public static ModelId Register(CharacterRegistration registration) => RegisteredCharacters.Register(registration);
+
+    /// <summary>
+    /// Adds a settings panel for a mod character without changing its model registration or card pools.
+    /// The provider builds controls in the supplied container and owns its configuration persistence.
+    /// </summary>
+    public static void RegisterSettings(Type characterType, Action<Control> provider)
+    {
+        ArgumentNullException.ThrowIfNull(characterType);
+        ArgumentNullException.ThrowIfNull(provider);
+        if (characterType.IsAbstract || characterType.ContainsGenericParameters ||
+            !characterType.IsSubclassOf(typeof(CharacterModel)) || characterType.Assembly == typeof(ModelDb).Assembly)
+            throw new ArgumentException("A concrete mod character type is required.", nameof(characterType));
+        if (!SettingsProviders.TryAdd(characterType, provider))
+            throw new InvalidOperationException($"A settings provider is already registered for {characterType}.");
+    }
+
+    internal static Action<Control>? SettingsFor(Type characterType) => SettingsProviders.GetValueOrDefault(characterType);
 
     /// <summary>Get an independent snapshot of SDK registrations without constructing their models.</summary>
     public static IReadOnlyList<ModelId> RegisteredIds => RegisteredCharacters.Ids.ToArray();

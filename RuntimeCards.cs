@@ -103,13 +103,14 @@ internal static class RuntimeCards
 
     private static AlbumCard Describe(CharacterRegistration registration) =>
         new("sdk_" + ModelDb.GetId(registration.CharacterType).Entry, null, null, "CharaLib",
-            registration.Version, registration.Author, registration.Description, registration.Settings, registration);
+            registration.Version, registration.Author, registration.Description,
+            registration.Settings ?? CharaLibApi.SettingsFor(registration.CharacterType), registration);
 
     private static AlbumCard Describe(CharacterModel character)
     {
         var mod = MegaCrit.Sts2.Core.Modding.AssemblyInfo.ModForType(character.GetType(), out _);
         return new("mod_" + character.Id.Entry, null, character, mod?.manifest?.name ?? "已安装的模组",
-            mod?.manifest?.version, mod?.manifest?.author, null, null);
+            mod?.manifest?.version, mod?.manifest?.author, null, CharaLibApi.SettingsFor(character.GetType()));
     }
 
     private static AlbumCard DescribeArchive(InstalledCard item) =>
@@ -713,7 +714,7 @@ internal static class RuntimeCards
             commit?.Invoke(character);
             Loaded.Add(card.Id, new AlbumCard(card.Id, card.Digest, character, card.Filename, card.Manifest.version!,
                 card.Manifest.author, card.Metadata.Description,
-                settings == null ? null : host => settings.Invoke(null, [host])));
+                settings == null ? CharaLibApi.SettingsFor(character.GetType()) : host => settings.Invoke(null, [host])));
             CardRestoreErrors.Remove(card.Id);
             if (card.Metadata.SynchronousRunPreload)
                 RequireSynchronousPreload(character.Id.Entry);
