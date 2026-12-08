@@ -56,6 +56,15 @@ internal static class CharacterCardUpdateSession
         _lease = Open(Path.Combine(libraryRoot, "sessions.lock"), FileShare.ReadWrite);
     }
 
+    // The index lock keeps this upgrade attempt serialized against other sessions.
+    internal static void BeginSelectedUpdate(string libraryRoot, bool hasUpdates)
+    {
+        if (!hasUpdates || _exclusive) return;
+        _lease?.Dispose();
+        _lease = null;
+        Start(libraryRoot, hasUpdates: true);
+    }
+
     private static FileStream Open(string path, FileShare share) =>
         new(path, FileMode.OpenOrCreate, System.IO.FileAccess.ReadWrite, share);
 

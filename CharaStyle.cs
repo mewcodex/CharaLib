@@ -8,24 +8,25 @@ internal static class CharaStyle
     internal const int BodySize = 24;
     internal const int SmallSize = 20;
     internal const int ControlHeight = 54;
-    internal const int ControlRadius = 15;
-    internal const int SurfaceRadius = 28;
-    internal static readonly Color Ink = new("fff6e2");
-    internal static readonly Color Muted = new("c8cbd2");
-    internal static readonly Color Gold = new("efc851");
-    internal static readonly Color Background = new("0c1421");
-    internal static readonly Color Surface = new("142030");
-    internal static readonly Color Border = new("41546a");
-    internal static readonly Color Field = new("0a121e");
-    private static readonly Color Hover = new("223349");
-    private static readonly Color Pressed = new("2d3e52");
-    private static readonly Color PrimaryText = new("20190b");
-    private static readonly Color GoldHover = new("ffdc76");
-    private static readonly Color GoldPressed = new("d9ae42");
-    private static readonly Color DisabledText = new("a1a9b6");
-    private static readonly Color DisabledFill = new("202939");
+    internal const int ControlRadius = 11;
+    internal const int SurfaceRadius = 24;
+    internal static readonly Color Ink = new("f3f2ee");
+    internal static readonly Color Muted = new("adb0b9");
+    internal static readonly Color Gold = new("e9c45a");
+    internal static readonly Color Background = new("12141a");
+    internal static readonly Color Surface = new("1a1d24");
+    internal static readonly Color Border = new("3a3e48");
+    internal static readonly Color Field = new("16181e");
+    private static readonly Color Hover = new("242831");
+    private static readonly Color Pressed = new("30343e");
+    private static readonly Color PrimaryText = new("111214");
+    private static readonly Color GoldHover = new("f2d27a");
+    private static readonly Color GoldPressed = new("c9a443");
+    private static readonly Color DisabledText = new("92959e");
+    private static readonly Color DisabledFill = new("20232b");
     private static Theme? _theme;
     private static SystemFont? _displayFont;
+    private static SystemFont? _metadataFont;
 
     internal static Theme Theme => _theme ??= CreateTheme();
     internal static string Local(string chinese, string english) =>
@@ -47,6 +48,11 @@ internal static class CharaStyle
         FontNames = ["Kreon", "Noto Serif SC", "Songti SC", "SimSun"],
         FontWeight = 800
     };
+    internal static SystemFont MetadataFont => _metadataFont ??= new()
+    {
+        FontNames = ["IBM Plex Mono", "Consolas", "Noto Sans Mono", "Microsoft YaHei UI", "Noto Sans CJK SC"],
+        FontWeight = 500
+    };
 
     internal static Label Text(string text, int size, Color color)
     {
@@ -58,9 +64,16 @@ internal static class CharaStyle
 
     internal static Label Heading(string text, int size)
     {
-        var heading = Text(text, size, Gold);
+        var heading = Text(text, size, Ink);
         heading.AddThemeFontOverride("font", DisplayFont);
         return heading;
+    }
+
+    internal static Label Metadata(string text, int size, Color color)
+    {
+        var label = Text(text, size, color);
+        label.AddThemeFontOverride("font", MetadataFont);
+        return label;
     }
 
     internal static Button Button(string text, string name, bool primary = false)
@@ -71,7 +84,8 @@ internal static class CharaStyle
         return button;
     }
 
-    internal static StyleBoxFlat Plate(Color color, Color border, int radius, float horizontal = 0, float vertical = 0)
+    internal static StyleBoxFlat Plate(Color color, Color border, int radius, float horizontal = 0, float vertical = 0,
+        int borderWidth = 1)
     {
         var style = new StyleBoxFlat
         {
@@ -79,7 +93,7 @@ internal static class CharaStyle
             ContentMarginLeft = horizontal, ContentMarginRight = horizontal,
             ContentMarginTop = vertical, ContentMarginBottom = vertical
         };
-        style.SetBorderWidthAll(1);
+        style.SetBorderWidthAll(borderWidth);
         style.SetCornerRadiusAll(radius);
         return style;
     }
@@ -92,15 +106,15 @@ internal static class CharaStyle
             DefaultFontSize = BodySize
         };
         theme.SetTypeVariation("CharaPrimaryButton", "Button");
-        var focus = Plate(Colors.Transparent, Gold, ControlRadius);
+        var focus = Plate(Colors.Transparent, Ink, ControlRadius);
         focus.SetBorderWidthAll(2);
         focus.ExpandMarginLeft = 2;
         focus.ExpandMarginRight = 2;
         focus.ExpandMarginTop = 2;
         focus.ExpandMarginBottom = 2;
         var normal = Plate(Surface, Border, ControlRadius, 16, 9);
-        var hover = Plate(Hover, new Color("768aa0"), ControlRadius, 16, 9);
-        var pressed = Plate(Pressed, Gold, ControlRadius, 16, 9);
+        var hover = Plate(Hover, Ink.Darkened(.35f), ControlRadius, 16, 9);
+        var pressed = Plate(Pressed, Muted, ControlRadius, 16, 9);
         var disabled = Plate(DisabledFill, Border, ControlRadius, 16, 9);
         foreach (var type in new[] { "Button", "OptionButton", "CheckBox", "CheckButton", "LineEdit", "MenuButton" })
         {
@@ -126,23 +140,23 @@ internal static class CharaStyle
         theme.SetStylebox("normal", "LineEdit", field);
         theme.SetColor("font_placeholder_color", "LineEdit", Muted);
         theme.SetColor("selection_color", "LineEdit", Pressed);
-        theme.SetColor("caret_color", "LineEdit", Gold);
+        theme.SetColor("caret_color", "LineEdit", Ink);
         theme.SetColor("font_color", "Label", Ink);
         theme.SetColor("default_color", "RichTextLabel", Ink);
         theme.SetConstant("line_spacing", "RichTextLabel", 5);
         theme.SetColor("font_color", "ItemList", Ink);
-        theme.SetColor("font_selected_color", "ItemList", GoldHover);
+        theme.SetColor("font_selected_color", "ItemList", Ink);
         theme.SetColor("font_hovered_color", "ItemList", Ink);
         theme.SetStylebox("panel", "ItemList", field);
         theme.SetStylebox("focus", "ItemList", focus);
         theme.SetStylebox("hovered", "ItemList", Plate(Hover, Border, 10));
         theme.SetStylebox("selected", "ItemList", Plate(Pressed, Border, 10));
-        theme.SetStylebox("selected_focus", "ItemList", Plate(Pressed, Gold, 10));
+        theme.SetStylebox("selected_focus", "ItemList", Plate(Pressed, Muted, 10));
         theme.SetConstant("v_separation", "ItemList", 11);
         theme.SetColor("font_color", "Tree", Ink);
         theme.SetStylebox("panel", "Tree", field);
         theme.SetStylebox("selected", "Tree", Plate(Pressed, Border, 10));
-        theme.SetStylebox("selected_focus", "Tree", Plate(Pressed, Gold, 10));
+        theme.SetStylebox("selected_focus", "Tree", Plate(Pressed, Muted, 10));
         theme.SetConstant("v_separation", "Tree", 8);
         theme.SetStylebox("panel", "PopupMenu", Plate(Background, Border, ControlRadius, 12, 9));
         theme.SetStylebox("hover", "PopupMenu", Plate(Hover, Border, 9));
@@ -151,7 +165,7 @@ internal static class CharaStyle
         theme.SetStylebox("scroll", "VScrollBar", Plate(Field, Field, 7, 7, 0));
         theme.SetStylebox("grabber", "VScrollBar", Plate(Border, Border, 7, 6, 0));
         theme.SetStylebox("grabber_highlight", "VScrollBar", Plate(Muted, Muted, 7, 6, 0));
-        theme.SetStylebox("grabber_pressed", "VScrollBar", Plate(Gold, Gold, 7, 6, 0));
+        theme.SetStylebox("grabber_pressed", "VScrollBar", Plate(Ink, Ink, 7, 6, 0));
         theme.SetConstant("separation", "VBoxContainer", 14);
         theme.SetConstant("separation", "HBoxContainer", 14);
         theme.SetStylebox("panel", "PanelContainer", Plate(Surface, Border, SurfaceRadius));
@@ -162,7 +176,7 @@ internal static class CharaStyle
         theme.SetConstant("title_height", "Window", 56);
         theme.SetConstant("close_h_offset", "Window", 27);
         theme.SetConstant("close_v_offset", "Window", 35);
-        theme.SetColor("title_color", "Window", Gold);
+        theme.SetColor("title_color", "Window", Ink);
         var window = Plate(Background, Border, SurfaceRadius);
         window.ExpandMarginTop = 56;
         theme.SetStylebox("embedded_border", "Window", window);

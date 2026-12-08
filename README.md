@@ -1,27 +1,29 @@
 # CharaLib · 角色卡册
 
-Windows Steam 单人角色卡库，适配正式分支 v0.111.1 和公测分支 v0.114.0。选人底栏中的「角色卡册」收录已安装模组角色、导入的 PNG 角色卡和通过 SDK 注册的角色。原版角色仍从原版入口选用。
+Windows Steam 角色卡库，适配正式分支 v0.111.1 和公测分支 v0.114.0。选人底栏中的「角色卡册」收录已安装模组角色、导入的 PNG 角色卡和通过 SDK 注册的角色。原版角色仍从原版入口选用。
 
-A single-player character album and modding SDK for Slay the Spire 2 on Windows Steam. Supports v0.111.1 on the main branch and v0.114.0 on public-beta. Browse installed mod characters, import playable PNG character cards, or register a character with private models and card pools that load on selection.
+A character album and modding SDK for Slay the Spire 2 on Windows Steam. Browse installed mod characters, collect playable PNG character cards, or register a character with private models and pools that load on selection.
 
 ## 玩家
 
 1. 从 [GitHub Releases](https://github.com/mewcodex/CharaLib/releases) 下载安装包，将其中的 `mods/CharaLib` 目录复制到游戏 `mods`，然后在游戏内启用。从 CharacterCardLib 升级时，请关闭旧版，CharaLib 会读取原收藏。
 2. 有独立角色的已安装模组会自动生成 A 版封面卡，使用该模组提供的原生选人头像，并保留原有卡池与机制。只修改原版角色的模组仍从原版角色入口生效。普通模组版和同一角色的 PNG 版请择一使用。CharaLib 本身无需 BaseLib，各角色的依赖由作者指定。
-3. 在单人选人界面点「卡册」，把原始 PNG 拖入游戏窗口，或点「导入角色卡」。确认信任作者后，卡册显示角色、初始遗物、卡牌预览和卡池构成。点「选用这张卡」收起卡册，再用原版确认键开局。主菜单也可导入。
+3. 在选人界面点「卡册」，把原始 PNG 拖入游戏窗口，或点「导入角色卡」。点击任何角色卡都会显示详情。随包附带预览的卡可以直接查看初始遗物、基础数值和完整卡池。旧包会在首次选用时缓存详情。浏览卡片或搜索卡池时只读取预览数据。点「选用这张卡」后才会加载角色。双栏每页六张，全屏每页十二张。
 4. 右上角「设置」列出提供设置的角色。普通角色模组若已登记 BaseLib 设置，可直接跳到该模组的原生设置页，返回后回到卡册。完整卡池可按名称搜索。「移出卡册」会隐藏角色，点「已移出」可浏览封面或放回。归档角色在重启后按需加载，例如继续该角色的存档，或载入依赖它的角色。同一份代码和资源重新打包成不同封面时，可重新导入切换封面。
 
-角色 DLL 以普通模组的权限在游戏进程中运行，首次导入需要确认。分享时发送原始文件，重新编码可能丢掉角色数据。载入 PNG 或激活 SDK 角色后，本次游戏进程的多人入口会停用。把角色归档并重启后，可在归档角色尚未加载时进入多人。
+角色 DLL 以普通模组的权限在游戏进程中运行，首次导入需要确认。分享时发送原始文件，重新编码可能丢掉角色数据。
+
+多人新开局时在原生房间中打开卡册，选用 PNG 角色后按原版按钮准备。开局前，每位队友都需要已收藏本局使用的相同角色包及其依赖。封面和其余收藏可以不同。原版的游戏版本和普通模组检查照常运行。PNG 角色包的代码一旦载入，重新进入其他联机房间需要重启。带 PNG 角色的多人续局与中途重连暂未支持。
 
 旧版归档记录可能没有角色 ID。首次续局会请玩家选择对应的归档角色卡，并可预览封面。确认所选角色后就会补记角色 ID，后续续局可直接恢复。
 
 两个版本使用同一个 CharaLib 安装包，各自保留角色卡收藏。PNG 角色卡必须匹配当前运行的游戏版本。检测到其它游戏版本时，CharaLib 会跳过补丁加载。
 
-角色包若在启动恢复时中断，下一次启动会跳过该卡并显示原因。处理提示中的依赖或文件问题后，重新确认导入原 PNG 可重试，已有收藏和存档会保留。代码或资源已经部分加载时，先重启游戏再尝试。
+角色包若在载入时中断，卡册会保留收藏并显示原因。处理提示中的依赖或文件问题后，可以重新确认导入原 PNG，再选用角色。代码或资源已经部分加载时，先重启游戏再尝试。
 
 已成功载入过的角色卡会记录角色内容的校验值。若收藏中的 PNG 丢失或损坏，可以重新导入原文件，也可以使用同一代码、资源和角色配置制作的另一版封面来修复。较早版本的收藏需先成功恢复一次，才支持用另一版封面修复。
 
-导入同一模组 ID 的新版 PNG 时，可确认并安排更新。主菜单的「角色卡更新」会显示待安装版本和等待原因。即使正在保留一局存档，也可以从这里取消更新。卡册也提供单张卡的更新状态及取消按钮。更新会在重启时尝试，本机任何档案仍有未结束的模组存档、当前卡已归档，或另一游戏进程仍在使用同一角色卡库时会继续等待。角色 ID 需要保持一致。更新加载失败时会保留旧包，若新版代码已开始运行，请重启游戏恢复旧版。
+导入同一模组 ID 的新版 PNG 时，可确认并安排更新。主菜单的「角色卡更新」会显示待安装版本和等待原因，也可在这里取消。重启后第一次在单人模式选用该角色时，会尝试更新。本机有未结束的模组存档、卡片已归档或其他进程正在使用卡库时，更新继续等待。角色 ID 需要保持一致。更新加载失败时会保留旧包，若新版代码已开始运行，请重启游戏恢复旧版。
 
 ## 两种竖版模板
 
@@ -32,6 +34,8 @@ python templates/render_template.py templates/cover.json MyCover.png
 python templates/render_template.py templates/tag.json MyTag.png
 python pack.py --manifest path/Example.json --cover MyCover.png --output Example.png --character Example.MyCharacter
 ```
+
+在开发环境中，用 `File.WriteAllBytes("Example.preview.json", CharaLibApi.ExportPreview(character))` 导出已加载角色的详情。把这个文件和 `Example.json` 清单放在同一目录，打包工具会自动收录，也可用 `--preview` 指定路径。预览包含导出时的游戏语言，并且与用于联机校验的游戏内容分开。SDK 角色可以通过 `CharacterRegistration.Preview` 提供同样的只读资料。
 
 渲染脚本使用 Python Pillow。JSON 中可更换文案、颜色、尺寸、图和字体，也可编辑脚本。自制 PNG 可跳过模板和渲染步骤。带代码角色卡总大小上限为 80 MiB，封面最长边为 4096 像素。卡册预览保留比例，原始 PNG 保留完整封面和模组内容。
 

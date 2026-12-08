@@ -12,6 +12,7 @@ public sealed record CharacterRegistration(
     public string? Description { get; init; }
     public string? Author { get; init; }
     public string? Version { get; init; }
+    public CharacterPreview? Preview { get; init; }
     public Func<Texture2D?>? Cover { get; init; }
     public Action<Control>? Settings { get; init; }
     public Action<CharacterModel>? OnLoaded { get; init; }
@@ -21,7 +22,7 @@ public sealed record CharacterRegistration(
 /// <summary>Character-only registration and read-only lookups for STS2 mods.</summary>
 public static class CharaLibApi
 {
-    public const int ApiVersion = 2;
+    public const int ApiVersion = 3;
     private static readonly Dictionary<Type, Action<Control>> SettingsProviders = [];
 
     /// <summary>
@@ -58,6 +59,10 @@ public static class CharaLibApi
 
     public static bool IsSelected<TCharacter>() where TCharacter : CharacterModel =>
         SelectedCharacter is TCharacter;
+
+    /// <summary>Export the album display data of an already available character for pack.py.</summary>
+    public static byte[] ExportPreview(CharacterModel character) =>
+        CharacterPreviewJson.Write(CharacterPreviewJson.Capture(character));
 
     /// <summary>Read the canonical cards of an available character. Querying does not activate an SDK character.</summary>
     public static IReadOnlyList<CardModel> GetCards<TCharacter>() where TCharacter : CharacterModel

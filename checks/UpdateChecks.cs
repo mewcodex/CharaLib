@@ -17,6 +17,14 @@ internal static class UpdateChecks
         var update = CharacterCard.Read(Path.Combine(fixture, "update.png"));
         var tree = menu.GetTree();
         var active = RuntimeCards.Album.FirstOrDefault(card => card.Id == current.Id);
+        if (mode is "update-deferred" or "update-applied" or "update-preflight" or "update-failed" or
+            "update-recovered" or "update-interrupted")
+        {
+            Probe.Check(active != null && active.Character == null, "the queued package stays cold after restart");
+            try { RuntimeCards.LoadStored(active!); }
+            catch (Exception) when (mode == "update-failed" && RuntimeCards.NeedsRestart) { }
+            active = RuntimeCards.Album.Single(card => card.Id == current.Id);
+        }
         switch (mode)
         {
             case "update-queue":
@@ -47,7 +55,7 @@ internal static class UpdateChecks
             case "update-applied":
                 Probe.Check(active?.Digest == update.Digest && active.Character?.Id.Entry == "PLAYABLE_AEONGLASS" &&
                             ActiveVersion() == update.Manifest.version && RuntimeCards.QueuedVersion(active) == null,
-                    "a clear restart activates the new version and retains the saved character ID");
+                    "the first selection after a clear restart activates the new version and retains the saved character ID");
                 RuntimeCards.QueueUpdate(CharacterCard.Read(Path.Combine(fixture, "broken.png")));
                 break;
             case "update-preflight":
@@ -70,7 +78,7 @@ internal static class UpdateChecks
             case "update-recovered":
                 Probe.Check(active?.Digest == update.Digest && ActiveVersion() == update.Manifest.version &&
                             RuntimeCards.QueuedVersion(active) == null && !RuntimeCards.NeedsRestart,
-                    "the next restart restores the last working package after a partial activation failure");
+                    "selection after restart restores the last working package after a partial activation failure");
                 break;
             case "update-interrupted":
                 Probe.Check(active?.Digest == current.Digest && ActiveVersion() == current.Manifest.version &&

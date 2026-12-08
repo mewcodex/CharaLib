@@ -134,10 +134,10 @@ internal sealed class CardImportFlow : Node
         dialog.AddMessage(Local($"文件  {filename}\n模组 ID  {card.Id}\n版本  {card.Manifest.version}\n清单作者  {author}",
             $"File  {filename}\nMod ID  {card.Id}\nVersion  {card.Manifest.version}\nManifest author  {author}"), Muted);
         dialog.AddMessage(update
-            ? Local("此包包含 C# 代码。更新会在重启时尝试安装。归档中的角色、尚未结束的模组存档或其他正在运行的游戏会让更新继续等待。",
-                "This package contains C# code. The update will be tried on restart. Archived cards, unfinished modded runs, and other running game sessions defer it.")
-            : Local("此角色含 C# 代码。确认后会立即在游戏内运行，并在以后启动时自动恢复。",
-                "This package contains C# code. Importing runs it in the game and restores it on future launches."));
+            ? Local("此包包含 C# 代码。重启后在单人模式选用角色时才会尝试更新。归档卡片、未结束的模组存档或其他游戏进程会让更新继续等待。",
+                "This package contains C# code. The update is tried when you select the role in single-player after a restart. Archived cards, unfinished modded runs, and other game sessions defer it.")
+            : Local("此角色含 C# 代码。确认时只收藏卡片，选用这个角色后才会执行代码。",
+                "This package contains C# code. Import saves the card. The code runs when the role is put into play."));
         dialog.ShowWithin(_menu, new Vector2I(780, 500));
     }
 
@@ -151,8 +151,8 @@ internal sealed class CardImportFlow : Node
             progress = update
                 ? Progress("ActivateCharacterCard", Local("准备角色更新", "Preparing character update"),
                     Local("正在保存新版角色包。", "Saving the new character package."), canCancel: false)
-                : Progress("ActivateCharacterCard", Local("载入角色", "Loading character"),
-                    Local("正在加载角色模型和资源。", "Loading character models and assets."), canCancel: false);
+                : Progress("ActivateCharacterCard", Local("收藏角色卡", "Saving character card"),
+                    Local("正在保存封面与角色包。", "Saving the cover and character package."), canCancel: false);
             var tree = GetTree();
             await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
             await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
@@ -168,9 +168,9 @@ internal sealed class CardImportFlow : Node
                         $"{card.DisplayName} {card.Manifest.version} is queued. Cancel it from Character card updates on the main menu or from the album."));
                 return;
             }
-            var character = MainMenu.Import(_menu, card);
+            var entry = MainMenu.Collect(_menu, card);
             progress.Dismiss();
-            ShowSuccess(character);
+            ShowSuccess(entry.Title);
         }
         catch (Exception error)
         {
@@ -187,12 +187,11 @@ internal sealed class CardImportFlow : Node
         }
     }
 
-    private void ShowSuccess(CharacterModel character)
+    private void ShowSuccess(string name)
     {
-        var name = character.Title.GetFormattedText();
         var message = MainMenu.ActiveBook(_menu) == null
-            ? Local($"{name} 已加入卡册。可在单人选人界面打开卡册并选用该角色。",
-                $"{name} was added to the album. Open the album from single-player character select to play.")
+            ? Local($"{name} 已加入卡册。选人时打开卡册即可选用。",
+                $"{name} was added to the album. Open the album during character selection to use it.")
             : Local($"{name} 已加入卡册。", $"{name} was added to the album.");
         CharaDialog.Message(_menu, "CharacterCardResult", Local("已导入角色", "Character imported"), message);
     }

@@ -5,6 +5,7 @@ using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Multiplayer.Game;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
@@ -19,6 +20,26 @@ namespace CharaLib;
 internal static class CharacterBookEntry
 {
     private static void Postfix(NCharacterSelectScreen __instance) => CharacterBook.Attach(__instance);
+}
+
+[HarmonyPatch(typeof(NCharacterSelectScreen), nameof(NCharacterSelectScreen.InitializeMultiplayerAsHost))]
+internal static class CharacterBookMultiplayerHostEntry
+{
+    private static void Postfix(NCharacterSelectScreen __instance)
+    {
+        AlbumMultiplayer.Attach(__instance.Lobby);
+        CharacterBook.Attach(__instance);
+    }
+}
+
+[HarmonyPatch(typeof(NCharacterSelectScreen), nameof(NCharacterSelectScreen.InitializeMultiplayerAsClient))]
+internal static class CharacterBookMultiplayerClientEntry
+{
+    private static void Postfix(NCharacterSelectScreen __instance)
+    {
+        AlbumMultiplayer.Attach(__instance.Lobby);
+        CharacterBook.Attach(__instance);
+    }
 }
 
 [HarmonyPatch(typeof(NCharacterSelectScreen), nameof(NCharacterSelectScreen.OnSubmenuOpened))]
@@ -66,7 +87,10 @@ internal static class CharacterBookSelection
     }
 
     private static void Postfix(NCharacterSelectScreen __instance)
-        => CharacterBook.Find(__instance)?.UpdateEntry();
+    {
+        AlbumMultiplayer.ClearLocalChoice(__instance.Lobby);
+        CharacterBook.Find(__instance)?.UpdateEntry();
+    }
 }
 
 [HarmonyPatch(typeof(NCharacterSelectScreen), "InitialFocusedControl", MethodType.Getter)]
@@ -94,6 +118,7 @@ internal static class CharacterBookKeys
         var book = menu.SubmenuStack?.Peek() is NCharacterSelectScreen screen ? CharacterBook.Find(screen) : null;
         var viewport = menu.GetViewport();
         var focus = viewport.GuiGetFocusOwner();
+        book?.TrackFocusInput(inputEvent, focus);
         if ((book?.ContainsFocus(focus) == true || MainMenu.OwnsEntry(menu, focus)) &&
             CharaDialog.RouteConfirm(viewport, inputEvent))
             return false;
@@ -109,12 +134,36 @@ internal sealed class CharacterBook : ColorRect
     private const float FoldedScale = .04f;
     private const float MotionSeconds = .4f;
     private const float OpacitySeconds = .3f;
-    private const int CardsPerPage = 12;
-    private const int CachedCovers = CardsPerPage * 2;
-    private static readonly Color PanelFill = new("0c1421f5");
-    private static readonly SystemFont HeadingTypeface = new()
+    private const int CardColumns = 3;
+    private const int ExpandedCardColumns = 6;
+    private const int CardRows = 2;
+    private const float SplitPanelBottom = 860f / 1080;
+    private const float ExpandedPanelBottom = 904f / 1080;
+    private const int CoverHeight = 298;
+    private const int CoverRowGap = 22;
+    private const int CardFocusOutset = 10;
+    private const int PageGap = 20;
+    private const float CoverAspect = 5f / 7f;
+    private const int CachedCovers = ExpandedCardColumns * CardRows * 2;
+    private static readonly System.Text.RegularExpressions.Regex DescriptionMarkup = new(
+        @"\[/?(?:color(?:=[^\]\r\n]+)?|red|green|blue|gold|pink|orange|purple|yellow|white|gray|grey|cyan|cream|b|i|u)\]",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private static readonly Color PanelFill = new(Background, .98f);
+    private static readonly StyleBoxFlat CardFace = Plate(Background, Border, ControlRadius);
+    private static readonly StyleBoxFlat CardHover = Plate(Colors.Transparent, Muted, ControlRadius + 3);
+    private static readonly StyleBoxFlat CardSelection = Plate(Colors.Transparent, Ink, ControlRadius + 5, borderWidth: 2);
+    private static readonly StyleBoxEmpty CardFocus = new();
+    private static readonly Color CoverInk = new("111214");
+    private static readonly Color CoverMuted = new("55575e");
+    private static readonly Color CoverPaper = new("f3f2ee");
+    private static readonly Color CoverAccent = new("c3a2e8");
+    private static readonly SystemFont CoverSerif = new()
     {
-        FontNames = ["Kreon", "Noto Serif SC", "Songti SC", "SimSun"], FontWeight = 800
+        FontNames = ["Noto Serif SC", "Songti SC", "SimSun"], FontWeight = 900
+    };
+    private static readonly SystemFont CoverMono = new()
+    {
+        FontNames = ["IBM Plex Mono", "Consolas", "Noto Sans SC"], FontWeight = 500
     };
     private static readonly AccessTools.FieldRef<NCharacterSelectScreen, NCharacterSelectButton?> SelectedButton =
         AccessTools.FieldRefAccess<NCharacterSelectScreen, NCharacterSelectButton?>("_selectedButton");
@@ -131,9 +180,11 @@ internal sealed class CharacterBook : ColorRect
     private readonly HBoxContainer _columns;
     private readonly Button _import;
     private readonly Button _headerImport;
+    private readonly Button _expandAlbum;
+    private readonly Control _detailColumn;
     private readonly GridContainer _cards;
-    private readonly ScrollContainer _coverScroll;
-    private readonly ScrollContainer _detailsScroll;
+    private CharacterPreview? _coldPreview;
+    private readonly Control _cardArea;
     private readonly HBoxContainer _browseBar;
     private readonly LineEdit _roleSearch;
     private readonly HBoxContainer _pages;
@@ -158,17 +209,16 @@ internal sealed class CharacterBook : ColorRect
     private readonly Label _pendingVersion;
     private readonly CheckButton _showHidden;
     private readonly Label _emptyHint;
-    private static readonly Shader DefaultCover = new()
+    private static readonly Shader CoverTopCorners = new()
     {
         Code = """
             shader_type canvas_item;
-            uniform vec4 top : source_color = vec4(0.16, 0.22, 0.33, 1);
-            uniform vec4 bottom : source_color = vec4(0.03, 0.05, 0.09, 1);
+            varying vec2 local_position;
+            void vertex() { local_position = VERTEX; }
             void fragment() {
-                vec2 uv = UV - vec2(0.5, 0.36);
-                float glow = 1.0 - smoothstep(0.03, 0.62, length(uv * vec2(1.15, 0.9)));
-                float grain = fract(sin(dot(FRAGCOORD.xy, vec2(12.9898, 78.233))) * 43758.5453);
-                COLOR = mix(bottom, top, glow) + vec4(vec3(grain * 0.023), 0);
+                vec2 corner = max(vec2(36.0 - min(local_position.x, 750.0-local_position.x),
+                    36.0-local_position.y), vec2(0.0));
+                COLOR.a *= 1.0 - smoothstep(34.5, 36.0, length(corner));
             }
             """
     };
@@ -177,11 +227,13 @@ internal sealed class CharacterBook : ColorRect
         Code = """
             shader_type canvas_item;
             void fragment() {
-                vec2 edge = abs(UV - 0.5) * vec2(2.0, 1.35);
-                float vignette = smoothstep(.43, 1.15, length(edge)) * .49;
-                float spine = (1.0 - smoothstep(.08, .55, UV.x)) * .81;
-                float foot = smoothstep(.73, 1.0, UV.y) * .42;
-                COLOR = vec4(.024, .033, .057, max(max(vignette, foot), spine));
+                vec2 p = UV * vec2(750.0, 870.0);
+                float left = p.x < 150.0 ? mix(.84, .55, p.x / 150.0) :
+                    .55 * (1.0 - clamp((p.x - 150.0) / 160.0, 0.0, 1.0));
+                float top = .72 * (1.0 - clamp(p.y / 140.0, 0.0, 1.0));
+                vec2 corner = max(vec2(36.0 - min(p.x, 750.0-p.x), 36.0-p.y), vec2(0.0));
+                float mask = 1.0 - smoothstep(34.5, 36.0, length(corner));
+                COLOR = vec4(7.0/255.0, 10.0/255.0, 18.0/255.0, mask * (1.0-(1.0-left)*(1.0-top)));
             }
             """
     };
@@ -190,9 +242,10 @@ internal sealed class CharacterBook : ColorRect
         Code = """
             shader_type canvas_item;
             void fragment() {
-                float grain = fract(sin(dot(floor(FRAGCOORD.xy), vec2(12.9898, 78.233))) * 43758.5453);
-                vec3 ivory = mix(vec3(.949, .941, .916), vec3(.890, .869, .822), UV.y);
-                COLOR = vec4(ivory + grain * .021, 1.0);
+                vec2 p = UV * vec2(750.0, 172.0);
+                vec2 corner = max(vec2(36.0 - min(p.x, 750.0-p.x), p.y - 136.0), vec2(0.0));
+                COLOR = vec4(243.0/255.0, 242.0/255.0, 238.0/255.0,
+                    1.0 - smoothstep(34.5, 36.0, length(corner)));
             }
             """
     };
@@ -202,10 +255,14 @@ internal sealed class CharacterBook : ColorRect
     private readonly List<(TextureRect Native, TextureRect Preview, Texture2D? Original, Control? CoverMark)> _liveCovers = [];
     private RuntimeCards.AlbumCard? _current;
     private Control? _returnFocus;
+    private bool _showCardFocus;
     private SceneTree? _liveArtworkTree;
     private Tween? _transition;
     private bool _opening;
     private bool _nativeFocusBlocked;
+    private bool _catalogueExpanded;
+    private int CatalogueColumns => _catalogueExpanded ? ExpandedCardColumns : CardColumns;
+    private int CardsPerPage => CatalogueColumns * CardRows;
     private int _page;
     private long _coverUse;
     private float _panelProgress;
@@ -224,9 +281,9 @@ internal sealed class CharacterBook : ColorRect
         if (book == null)
         {
             var container = screen.GetNode<Control>("CharSelectButtons/ButtonContainer");
+            IncludeAlbumInRitsuStrip(container);
             var entry = Button(Local("▦\n卡册", "▦\nAlbum"), "OpenCharacterCardAlbum");
             entry.CustomMinimumSize = new Vector2(102, 145);
-            entry.AddThemeColorOverride("font_color", Gold);
             entry.AddThemeStyleboxOverride("normal", Plate(Background, Border, ControlRadius));
             entry.TooltipText = Local("打开角色卡册", "Open character album");
             container.AddChild(entry);
@@ -237,6 +294,25 @@ internal sealed class CharacterBook : ColorRect
             entry.Pressed += book.Open;
         }
         book.Synchronize();
+    }
+
+    private static void IncludeAlbumInRitsuStrip(Control container)
+    {
+        const string patchId = "chara-lib-ritsu-strip";
+        var type = container.GetParent()?.GetType();
+        if (type?.FullName != "STS2RitsuLib.Scaffolding.Characters.Patches.NCharacterButtonStripScroller") return;
+        var method = AccessTools.DeclaredMethod(type, "MeasureContentWidth", [typeof(Control)]);
+        if (method is not { IsStatic: true } || method.ReturnType != typeof(float) ||
+            Harmony.GetPatchInfo(method)?.Owners.Contains(patchId) == true) return;
+        new Harmony(patchId).Patch(method, postfix: new HarmonyMethod(typeof(CharacterBook), nameof(IncludeAlbumWidth)));
+    }
+
+    private static void IncludeAlbumWidth(Control __0, ref float __result)
+    {
+        if (__0.GetNodeOrNull<Button>("OpenCharacterCardAlbum") is not { Visible: true } entry ||
+            !__0.GetChildren().OfType<NCharacterSelectButton>().Any(button => button.Visible)) return;
+        var separation = __0.GetThemeConstant("separation");
+        __result += Math.Max(entry.Size.X, entry.GetCombinedMinimumSize().X) + (separation > 0 ? separation : 16);
     }
 
     private CharacterBook(NCharacterSelectScreen screen, Button entry)
@@ -285,7 +361,7 @@ internal sealed class CharacterBook : ColorRect
 
         _panelMotion = new Control
         {
-            AnchorLeft = 176f / 1920, AnchorRight = 1744f / 1920, AnchorTop = 24f / 1080, AnchorBottom = 860f / 1080,
+            AnchorLeft = 176f / 1920, AnchorRight = 1744f / 1920, AnchorTop = 24f / 1080, AnchorBottom = SplitPanelBottom,
             MouseFilter = MouseFilterEnum.Ignore
         };
         AddChild(_panelMotion);
@@ -294,10 +370,12 @@ internal sealed class CharacterBook : ColorRect
         _panelMotion.AddChild(_columns);
         _panelMotion.Resized += LayoutMotion;
         Resized += LayoutMotion;
-        var left = Column(_columns, 760, 34);
-        var right = Column(_columns, 788, 36);
+        var left = Column(_columns, 760, 32);
+        var right = Column(_columns, 788, 34);
+        _detailColumn = right.GetParent<MarginContainer>().GetParent<PanelContainer>();
 
         var header = new HBoxContainer();
+        header.AddThemeConstantOverride("separation", 12);
         left.AddChild(header);
         var title = Heading(Local("角色卡册", "Character album"), 44);
         title.SizeFlagsHorizontal = SizeFlags.ExpandFill;
@@ -305,6 +383,11 @@ internal sealed class CharacterBook : ColorRect
         _status = Text("", SmallSize, Muted);
         _status.Name = "AlbumResultCount";
         header.AddChild(_status);
+        _expandAlbum = Button(Local("全屏", "Expand"), "ExpandAlbumCatalogue");
+        _expandAlbum.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        _expandAlbum.AddThemeFontSizeOverride("font_size", SmallSize);
+        _expandAlbum.Pressed += () => SetCatalogueExpanded(!_catalogueExpanded);
+        header.AddChild(_expandAlbum);
         _headerImport = Button(Local("＋ 导入 PNG", "+ Import PNG"), "ImportFromAlbumToolbar");
         _headerImport.TooltipText = Local("拖入原始 PNG，或点击选择文件", "Drop the original PNG here or click to browse");
         _headerImport.SizeFlagsVertical = SizeFlags.ShrinkCenter;
@@ -313,7 +396,6 @@ internal sealed class CharacterBook : ColorRect
         _import.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
         _import.TooltipText = _headerImport.TooltipText;
         _import.AddThemeStyleboxOverride("normal", Plate(Field, Border, ControlRadius, 4, 8));
-        _import.AddThemeColorOverride("font_color", Gold);
         _import.Pressed += OpenImportPicker;
         _browseBar = new HBoxContainer { Visible = false };
         _browseBar.AddThemeConstantOverride("separation", 10);
@@ -326,51 +408,51 @@ internal sealed class CharacterBook : ColorRect
         };
         _browseBar.AddChild(_roleSearch);
         _browseBar.AddChild(_headerImport);
-        _coverScroll = new ScrollContainer
+        _cardArea = new Control
         {
             Name = "AlbumCards",
             SizeFlagsVertical = SizeFlags.ExpandFill,
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
-            VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
-            FollowFocus = true
+            MouseFilter = MouseFilterEnum.Ignore
         };
         _roleSearch.TextChanged += _ =>
         {
             _page = 0;
             Refresh();
-            _coverScroll.ScrollVertical = 0;
         };
         CharaDialog.OnSearchSubmit(_roleSearch, () => { if (_current != null) FocusCurrentTile(); });
-        left.AddChild(_coverScroll);
-        _cards = new GridContainer { Columns = 3, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+        left.AddChild(_cardArea);
+        _cards = new GridContainer { Name = "AlbumCardGrid", Columns = CardColumns };
         _cards.AddThemeConstantOverride("h_separation", 24);
-        _cards.AddThemeConstantOverride("v_separation", 22);
-        _coverScroll.AddChild(_cards);
+        _cards.AddThemeConstantOverride("v_separation", CoverRowGap);
+        _cardArea.AddChild(_cards);
+        _cards.SetAnchorsAndOffsetsPreset(LayoutPreset.TopLeft);
         _cards.AddChild(_import);
         _emptyHint = Text(Local("卡册里还没有角色。导入一张 PNG，或启用带独立角色的模组。",
             "Your album is empty. Import a PNG or enable a character mod."), BodySize, Muted);
         _emptyHint.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         left.AddChild(_emptyHint);
-        left.MoveChild(_emptyHint, _coverScroll.GetIndex());
-        _pages = new HBoxContainer { Alignment = BoxContainer.AlignmentMode.Center, Visible = false };
+        left.MoveChild(_emptyHint, _cardArea.GetIndex());
+        _pages = new HBoxContainer { Name = "AlbumPagination", Alignment = BoxContainer.AlignmentMode.Center, Visible = false };
+        _pages.AddThemeConstantOverride("separation", 12);
         _previousPage = Button(Local("上一页", "Previous"), "PreviousAlbumPage");
+        _previousPage.AddThemeFontSizeOverride("font_size", SmallSize);
         _previousPage.Pressed += () => MovePage(-1);
         _pages.AddChild(_previousPage);
-        _pageLabel = Text("", SmallSize, Muted);
+        _pageLabel = Metadata("", SmallSize, Muted);
+        _pageLabel.HorizontalAlignment = HorizontalAlignment.Center;
+        _pageLabel.CustomMinimumSize = new Vector2(76, 0);
         _pages.AddChild(_pageLabel);
         _nextPage = Button(Local("下一页", "Next"), "NextAlbumPage");
+        _nextPage.AddThemeFontSizeOverride("font_size", SmallSize);
         _nextPage.Pressed += () => MovePage(1);
         _pages.AddChild(_nextPage);
-        left.AddChild(_pages);
-        var leftFooter = new HBoxContainer();
-        var notice = Text(Local("PNG 与卡册专属角色仅支持单人。", "PNG and album-exclusive characters are single-player only."), SmallSize, Muted);
-        notice.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-        notice.AutowrapMode = TextServer.AutowrapMode.WordSmart;
-        leftFooter.AddChild(notice);
-        _showHidden = new CheckButton { Name = "ShowArchivedCards", Text = Local("已移出", "Archived") };
+        _cardArea.AddChild(_pages);
+        _cardArea.Resized += FitAlbumCards;
+        _pages.MinimumSizeChanged += FitAlbumCards;
+        _showHidden = new CheckButton { Name = "ShowArchivedCards", Text = Local("已移出", "Archived"),
+            SizeFlagsHorizontal = SizeFlags.ShrinkEnd, Visible = false };
         _showHidden.Toggled += _ => Refresh();
-        leftFooter.AddChild(_showHidden);
-        left.AddChild(leftFooter);
+        left.AddChild(_showHidden);
 
         var heading = new HBoxContainer();
         heading.AddThemeConstantOverride("separation", 10);
@@ -400,23 +482,29 @@ internal sealed class CharacterBook : ColorRect
         headingActions.AddChild(settings);
         var close = Button("×", "CloseCharacterCardAlbum");
         close.CustomMinimumSize = new Vector2(ControlHeight, ControlHeight);
+        close.AddThemeFontSizeOverride("font_size", SmallSize);
         close.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         close.TooltipText = Local("收起角色卡册", "Close character album");
         close.Pressed += Close;
         headingActions.AddChild(close);
-        _stats = Text("", BodySize, Ink);
+        _stats = Metadata("", BodySize, Ink);
         right.AddChild(_stats);
 
-        _detailsScroll = new ScrollContainer
+        var detailsArea = new Control
         {
-            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled, SizeFlagsVertical = SizeFlags.ExpandFill
+            Name = "AlbumDetails", SizeFlagsVertical = SizeFlags.ExpandFill, ClipContents = true,
+            MouseFilter = MouseFilterEnum.Ignore
         };
-        right.AddChild(_detailsScroll);
+        right.AddChild(detailsArea);
         var details = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        details.AddThemeConstantOverride("separation", 11);
-        _detailsScroll.AddChild(details);
+        details.AddThemeConstantOverride("separation", 8);
+        detailsArea.AddChild(details);
+        details.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         _description = Text("", BodySize, Ink);
+        _description.Name = "AlbumCharacterDescription";
         _description.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        _description.MaxLinesVisible = 2;
+        _description.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
         details.AddChild(_description);
         var relic = new HBoxContainer();
         relic.AddThemeConstantOverride("separation", 11);
@@ -424,11 +512,11 @@ internal sealed class CharacterBook : ColorRect
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered };
         relic.AddChild(_relicImage);
         var relicText = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
-        _relicName = Text("", BodySize, Gold);
+        _relicName = Text("", BodySize, Ink);
         _relicText = new MegaRichTextLabel
         {
-            BbcodeEnabled = true, FitContent = true, ScrollActive = false, AutoSizeEnabled = false,
-            AutowrapMode = TextServer.AutowrapMode.WordSmart
+            BbcodeEnabled = true, ScrollActive = false, AutoSizeEnabled = false,
+            AutowrapMode = TextServer.AutowrapMode.WordSmart, CustomMinimumSize = new Vector2(0, 57)
         };
         var nativeRelicText = _screen.GetNode<MegaRichTextLabel>("InfoPanel/VBoxContainer/Relic/Description");
         _relicText.AddThemeFontOverride("normal_font", nativeRelicText.GetThemeFont("normal_font"));
@@ -440,31 +528,40 @@ internal sealed class CharacterBook : ColorRect
         details.AddChild(relic);
 
         _poolSection = new VBoxContainer();
-        _poolSection.AddThemeConstantOverride("separation", 11);
+        _poolSection.AddThemeConstantOverride("separation", 8);
         details.AddChild(_poolSection);
         var previewHeader = new HBoxContainer();
-        var previewTitle = Text(Local("卡牌预览", "Card preview"), BodySize, Gold);
+        var previewTitle = Text(Local("卡牌预览", "Card preview"), SmallSize, Muted);
         previewTitle.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         previewHeader.AddChild(previewTitle);
         _allCards = Button(Local("查看全部 ›", "View all ›"), "ViewAllRoleCards");
+        _allCards.AddThemeFontSizeOverride("font_size", SmallSize);
         _allCards.Pressed += OpenCardList;
         previewHeader.AddChild(_allCards);
         _poolSection.AddChild(previewHeader);
-        _preview = new HBoxContainer { Name = "NativeCardPreviews", CustomMinimumSize = new Vector2(0, 170) };
+        _preview = new HBoxContainer { Name = "NativeCardPreviews", CustomMinimumSize = new Vector2(0, 150) };
         _preview.AddThemeConstantOverride("separation", 5);
         _poolSection.AddChild(_preview);
-        _poolSection.AddChild(Text(Local("卡池构成", "Pool composition"), BodySize, Gold));
+        _poolSection.AddChild(Text(Local("卡池构成", "Pool composition"), SmallSize, Muted));
         _distribution = new VBoxContainer();
         _poolSection.AddChild(_distribution);
+        void FitPreviewHeight()
+        {
+            if (!detailsArea.IsVisibleInTree() || !_poolSection.Visible || detailsArea.Size.Y <= 0) return;
+            var otherHeight = details.GetCombinedMinimumSize().Y - _preview.CustomMinimumSize.Y;
+            _preview.CustomMinimumSize = new Vector2(0, Math.Clamp(MathF.Floor(detailsArea.Size.Y - otherHeight), 0, 168));
+        }
+        detailsArea.Resized += FitPreviewHeight;
+        details.MinimumSizeChanged += FitPreviewHeight;
 
         var footer = new HBoxContainer();
         footer.AddThemeConstantOverride("separation", 12);
-        _characterInfo = Text("", SmallSize, Muted);
+        _characterInfo = Metadata("", SmallSize, Muted);
         _characterInfo.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
         right.AddChild(_characterInfo);
         _pendingUpdate = new HBoxContainer { Visible = false };
         _pendingUpdate.AddThemeConstantOverride("separation", 12);
-        _pendingVersion = Text("", SmallSize, Gold);
+        _pendingVersion = Metadata("", SmallSize, Muted);
         _pendingVersion.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         _pendingVersion.VerticalAlignment = VerticalAlignment.Center;
         _pendingVersion.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
@@ -487,7 +584,7 @@ internal sealed class CharacterBook : ColorRect
     {
         if (_opening) return;
         _opening = true;
-        _current = RuntimeCards.CardFor(SelectedButton(_screen)?.Character);
+        _current = AlbumMultiplayer.LocalChoice(_screen.Lobby) ?? RuntimeCards.CardFor(SelectedButton(_screen)?.Character);
         if (_current == null)
         {
             var preferred = GameCompatibility.PreferredCharacter;
@@ -499,7 +596,6 @@ internal sealed class CharacterBook : ColorRect
         Show();
         _roleSearch.Text = "";
         _page = 0;
-        _coverScroll.ScrollVertical = 0;
         Refresh(revealCurrent: true);
         FocusCurrentTile();
         if (_liveArtworkTree == null)
@@ -513,6 +609,11 @@ internal sealed class CharacterBook : ColorRect
     internal void Close()
     {
         if (!_opening) return;
+        if (_catalogueExpanded)
+        {
+            SetCatalogueExpanded(false);
+            return;
+        }
         _opening = false;
         Animate(open: false);
     }
@@ -520,6 +621,7 @@ internal sealed class CharacterBook : ColorRect
     internal void Dismiss()
     {
         _opening = false;
+        SetCatalogueExpanded(false);
         _transition?.Kill();
         _transition = null;
         ApplyMotion(0, 0, 0, 1);
@@ -558,23 +660,10 @@ internal sealed class CharacterBook : ColorRect
         _returnFocus = null;
     }
 
-    private async void FocusCurrentTile()
+    private void FocusCurrentTile()
     {
         var tile = _current == null ? null : _tiles.GetValueOrDefault(_current.Id);
-        var target = tile ?? (_browseBar.Visible ? _headerImport : _import);
-        if (!_coverScroll.IsAncestorOf(target))
-        {
-            CharaStyle.Focus(target);
-            return;
-        }
-
-        // A new tile can receive focus before the grid assigns it a position.
-        _coverScroll.FollowFocus = false;
-        CharaStyle.Focus(target);
-        _coverScroll.FollowFocus = true;
-        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-        if (_opening && IsInstanceValid(target) && target.HasFocus())
-            _coverScroll.EnsureControlVisible(target);
+        CharaStyle.Focus(tile ?? (_browseBar.Visible ? _headerImport : _import));
     }
 
     private static void OpenImportPicker()
@@ -584,6 +673,21 @@ internal sealed class CharacterBook : ColorRect
 
     internal bool ContainsFocus(Control? focused) =>
         focused == _entry || focused == _handle || (Visible && focused != null && IsAncestorOf(focused));
+
+    internal void TrackFocusInput(InputEvent inputEvent, Control? focused)
+    {
+        var show = inputEvent switch
+        {
+            InputEventMouseButton { Pressed: true } => false,
+            InputEventMouseMotion motion when motion.Relative.LengthSquared() >= 4 => false,
+            InputEventKey { Pressed: true } or InputEventJoypadButton { Pressed: true } or InputEventAction { Pressed: true } => true,
+            InputEventJoypadMotion stick when Math.Abs(stick.AxisValue) > .5f => true,
+            _ => _showCardFocus
+        };
+        if (show == _showCardFocus) return;
+        _showCardFocus = show;
+        if (focused?.GetParent() == _cards) focused.QueueRedraw();
+    }
 
     private void OnBackdropInput(InputEvent inputEvent)
     {
@@ -608,14 +712,14 @@ internal sealed class CharacterBook : ColorRect
             if (!IsInstanceValid(native)) continue;
             var texture = native.Texture ?? original;
             if (preview.Texture == texture || preview.Texture is AtlasTexture crop && crop.Atlas == texture) continue;
-            preview.Texture = texture == null ? null : FramedPortrait(texture);
+            SetPortrait(preview, texture);
             if (coverMark != null) coverMark.Visible = texture == null;
         }
     }
 
     internal void UpdateEntry()
     {
-        var selected = RuntimeCards.CardFor(SelectedButton(_screen)?.Character);
+        var selected = AlbumMultiplayer.LocalChoice(_screen.Lobby) ?? RuntimeCards.CardFor(SelectedButton(_screen)?.Character);
         var roleName = selected == null ? null : SafeTitle(selected);
         _entry.TooltipText = roleName == null ? Local("打开角色卡册", "Open character album") :
             Local($"角色卡册 · {roleName}", $"Character album · {roleName}");
@@ -703,7 +807,7 @@ internal sealed class CharacterBook : ColorRect
         handle.ZIndex = 36;
         handle.CustomMinimumSize = new Vector2(78, 520);
         handle.Position = new Vector2(0, 150);
-        var plate = Plate(new Color("08101ceb"), new Color("84aac452"), 14);
+        var plate = Plate(PanelFill, Border, 14);
         plate.CornerRadiusTopLeft = 0;
         plate.CornerRadiusBottomLeft = 0;
         plate.BorderWidthLeft = 0;
@@ -734,7 +838,7 @@ internal sealed class CharacterBook : ColorRect
         caption.HorizontalAlignment = HorizontalAlignment.Center;
         caption.MouseFilter = MouseFilterEnum.Ignore;
         contents.AddChild(caption);
-        var arrow = Text("›", 31, new Color("161514"));
+        var arrow = Text("›", 31, CoverInk);
         arrow.HorizontalAlignment = HorizontalAlignment.Center;
         arrow.MouseFilter = MouseFilterEnum.Ignore;
         var badge = new PanelContainer
@@ -742,7 +846,7 @@ internal sealed class CharacterBook : ColorRect
             Name = "FoldedAlbumArrow", CustomMinimumSize = new Vector2(42, 42),
             SizeFlagsHorizontal = SizeFlags.ShrinkCenter, MouseFilter = MouseFilterEnum.Ignore
         };
-        badge.AddThemeStyleboxOverride("panel", Plate(Gold, Gold, 21));
+        badge.AddThemeStyleboxOverride("panel", Plate(Ink, Ink, 21));
         badge.AddChild(arrow);
         contents.AddChild(badge);
         return (handle, title);
@@ -796,6 +900,14 @@ internal sealed class CharacterBook : ColorRect
         if (Visible) Refresh(revealCurrent: added != null);
     }
 
+    internal void ShowCollected(RuntimeCards.AlbumCard card)
+    {
+        _roleSearch.Text = "";
+        _current = card;
+        Refresh(revealCurrent: true);
+        FocusCurrentTile();
+    }
+
     private NCharacterSelectButton? NativeButton(CharacterModel? character) =>
         character == null ? null : _screen.GetNode("CharSelectButtons/ButtonContainer").GetChildren()
             .OfType<NCharacterSelectButton>().FirstOrDefault(button => button.Character == character);
@@ -811,10 +923,21 @@ internal sealed class CharacterBook : ColorRect
     private void MovePage(int direction)
     {
         _page += direction;
-        _coverScroll.ScrollVertical = 0;
         Refresh();
         if ((_page == 0 && direction < 0) || (_nextPage.Disabled && direction > 0))
             FocusCurrentTile();
+    }
+
+    private void SetCatalogueExpanded(bool expand)
+    {
+        if (_catalogueExpanded == expand) return;
+        var firstCard = _page * CardsPerPage;
+        _catalogueExpanded = expand;
+        _page = firstCard / CardsPerPage;
+        _panelMotion.SetAnchor(Side.Bottom, expand ? ExpandedPanelBottom : SplitPanelBottom, true);
+        _detailColumn.Visible = !expand;
+        _expandAlbum.Text = expand ? Local("返回详情", "Show details") : Local("全屏", "Expand");
+        if (_opening) Refresh(revealCurrent: true);
     }
 
     private void Refresh(bool revealCurrent = false)
@@ -837,9 +960,7 @@ internal sealed class CharacterBook : ColorRect
         _previousPage.Disabled = _page == 0;
         _nextPage.Disabled = _page == pages - 1;
         var cards = matches.Skip(_page * CardsPerPage).Take(CardsPerPage).ToArray();
-        var next = cards.FirstOrDefault(card => card.Id == _current?.Id) ?? cards.FirstOrDefault();
-        if (next?.Id != _current?.Id) _detailsScroll.ScrollVertical = 0;
-        _current = next;
+        _current = cards.FirstOrDefault(card => card.Id == _current?.Id) ?? cards.FirstOrDefault();
         _status.Text = query.Length == 0
             ? Local($"{visible.Length} 张角色卡", visible.Length == 1 ? "1 card" : $"{visible.Length} cards")
             : $"{matches.Length} / {visible.Length}";
@@ -860,18 +981,26 @@ internal sealed class CharacterBook : ColorRect
         foreach (var card in cards)
         {
             var tile = Button("", "AlbumCard_" + card.Id);
-            tile.CustomMinimumSize = new Vector2(112, 298);
+            tile.CustomMinimumSize = new Vector2(112, CoverHeight);
             tile.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-            tile.AddThemeStyleboxOverride("normal", Plate(Surface, Border, ControlRadius));
-            var focus = Plate(Colors.Transparent, new Color("efc851a0"), ControlRadius);
-            focus.SetBorderWidthAll(2);
-            tile.AddThemeStyleboxOverride("focus", focus);
+            foreach (var state in new[] { "normal", "hover", "pressed", "hover_pressed", "disabled" })
+                tile.AddThemeStyleboxOverride(state, CardFace);
+            tile.AddThemeStyleboxOverride("focus", CardFocus);
+            tile.Draw += () => DrawTileState(tile, card.Id == _current?.Id);
+            tile.MouseEntered += tile.QueueRedraw;
+            tile.MouseExited += tile.QueueRedraw;
+            tile.FocusEntered += tile.QueueRedraw;
+            tile.FocusExited += tile.QueueRedraw;
             tile.TooltipText = SafeTitle(card);
             tile.Pressed += () =>
             {
                 _current = card;
-                _detailsScroll.ScrollVertical = 0;
-                UpdateSelection();
+                if (_catalogueExpanded)
+                {
+                    SetCatalogueExpanded(false);
+                    FocusCurrentTile();
+                }
+                else UpdateSelection();
             };
             _cards.AddChild(tile);
             _tiles[card.Id] = tile;
@@ -887,11 +1016,11 @@ internal sealed class CharacterBook : ColorRect
             }
             if (card.Character != null && SelectedButton(_screen)?.Character == card.Character)
             {
-                var badge = Text(Local("使用中", "Selected"), 15, Gold);
+                var badge = Text(Local("使用中", "In use"), 16, Ink);
                 badge.HorizontalAlignment = HorizontalAlignment.Center;
                 badge.MouseFilter = MouseFilterEnum.Ignore;
                 var tag = new PanelContainer { MouseFilter = MouseFilterEnum.Ignore };
-                tag.AddThemeStyleboxOverride("panel", Plate(Background, new Color("efc8518a"), 8, 6, 1));
+                tag.AddThemeStyleboxOverride("panel", Plate(PanelFill, Border, 8, 6, 1));
                 tile.AddChild(tag);
                 tag.AddChild(badge);
                 tag.SetAnchorsAndOffsetsPreset(LayoutPreset.TopRight);
@@ -901,22 +1030,89 @@ internal sealed class CharacterBook : ColorRect
                 tag.OffsetBottom = 50;
             }
         }
-        _cards.Columns = cards.Length == 0 ? 1 : 3;
-        _import.CustomMinimumSize = new Vector2(112, cards.Length == 0 ? 176 : 298);
+        var columns = CatalogueColumns;
+        _cards.Columns = cards.Length == 0 ? 1 : columns;
         _import.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         _import.Visible = !_browseBar.Visible;
         _cards.MoveChild(_import, -1);
         var visibleSlots = cards.Length + (_import.Visible ? 1 : 0);
-        var emptySlots = (3 - visibleSlots % 3) % 3;
+        var emptySlots = (columns - visibleSlots % columns) % columns;
         for (var i = 0; i < emptySlots && cards.Length > 0; i++)
         {
-            var placeholder = new Panel { CustomMinimumSize = new Vector2(112, 298),
+            var placeholder = new Panel { CustomMinimumSize = new Vector2(112, CoverHeight),
                 SizeFlagsHorizontal = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
             placeholder.AddThemeStyleboxOverride("panel", Plate(Colors.Transparent, Colors.Transparent, ControlRadius));
             _cards.AddChild(placeholder);
         }
+        LinkCardFocus();
+        FitAlbumCards();
         UpdateSelection();
         if (wasFocused && _opening) FocusCurrentTile();
+    }
+
+    private void LinkCardFocus()
+    {
+        var tiles = _cards.GetChildren().OfType<Button>().Where(tile => tile.Visible).ToArray();
+        using var automatic = new NodePath("");
+        var columns = _cards.Columns;
+        for (var index = 0; index < tiles.Length; index++)
+        {
+            var tile = tiles[index];
+            var column = index % columns;
+            tile.FocusNeighborLeft = column > 0 ? tile.GetPathTo(tiles[index - 1]) : automatic;
+            tile.FocusNeighborRight = column < columns - 1 && index + 1 < tiles.Length
+                ? tile.GetPathTo(tiles[index + 1]) : automatic;
+            tile.FocusNeighborTop = index >= columns ? tile.GetPathTo(tiles[index - columns]) : automatic;
+            tile.FocusNeighborBottom = index + columns < tiles.Length
+                ? tile.GetPathTo(tiles[index + columns]) : automatic;
+        }
+    }
+
+    private void FitAlbumCards()
+    {
+        var tiles = _cards.GetChildren().OfType<Control>().Where(tile => tile.Visible).ToArray();
+        if (tiles.Length == 0 || _cardArea.Size.Y <= 0) return;
+        var rows = (tiles.Length + _cards.Columns - 1) / _cards.Columns;
+        var pageRows = _pages.Visible ? CardsPerPage / _cards.Columns : rows;
+        var columnGap = _cardArea.Size.X < 640 ? 21 : 24;
+        if (_cards.GetThemeConstant("h_separation") != columnGap)
+            _cards.AddThemeConstantOverride("h_separation", columnGap);
+        var gaps = (_cards.Columns - 1) * columnGap;
+        var rowGaps = (pageRows - 1) * CoverRowGap;
+        var pageSize = _pages.Visible ? _pages.GetCombinedMinimumSize() : Vector2.Zero;
+        var pageSpace = _pages.Visible ? pageSize.Y + PageGap : 0;
+        var availableWidth = Math.Max(1, (_cardArea.Size.X - gaps - 2 * CardFocusOutset) / _cards.Columns);
+        var availableHeight = Math.Max(1, (_cardArea.Size.Y - rowGaps - pageSpace - 2 * CardFocusOutset) / pageRows);
+        var limit = _tiles.Count == 0 ? 176f : _catalogueExpanded ? 344 : CoverHeight;
+        var height = MathF.Floor(Math.Min(availableHeight, Math.Min(availableWidth / CoverAspect, limit)));
+        var width = _tiles.Count == 0 ? availableWidth : height * CoverAspect;
+        foreach (var tile in tiles)
+            tile.CustomMinimumSize = new Vector2(width, height);
+        var gridHeight = rows * height + (rows - 1) * CoverRowGap;
+        var pageGridHeight = pageRows * height + rowGaps;
+        var gridWidth = _cards.Columns * width + gaps;
+        var freeSpace = _cardArea.Size.Y - pageGridHeight - pageSpace - 2 * CardFocusOutset;
+        var top = CardFocusOutset + MathF.Floor(Math.Max(0, freeSpace) * (_tiles.Count == 0 ? 0 : .46f));
+        _cards.Position = new Vector2((_cardArea.Size.X - gridWidth) / 2, top);
+        _cards.Size = new Vector2(gridWidth, gridHeight);
+        if (!_pages.Visible) return;
+        _pages.Size = pageSize;
+        _pages.Position = new Vector2((_cardArea.Size.X - pageSize.X) / 2, top + pageGridHeight + PageGap);
+    }
+
+    private void DrawTileState(Button tile, bool selected)
+    {
+        var bounds = new Rect2(Vector2.Zero, tile.Size);
+        if (selected) tile.DrawStyleBox(CardSelection, bounds.Grow(5));
+        else if (tile.IsHovered()) tile.DrawStyleBox(CardHover, bounds.Grow(3));
+        if (!_showCardFocus || !tile.HasFocus()) return;
+        var focus = bounds.Grow(selected ? CardFocusOutset - 1 : 5);
+        var topRight = new Vector2(focus.End.X, focus.Position.Y);
+        var bottomLeft = new Vector2(focus.Position.X, focus.End.Y);
+        tile.DrawDashedLine(focus.Position, topRight, Ink, 2, 5);
+        tile.DrawDashedLine(topRight, focus.End, Ink, 2, 5);
+        tile.DrawDashedLine(focus.End, bottomLeft, Ink, 2, 5);
+        tile.DrawDashedLine(bottomLeft, focus.Position, Ink, 2, 5);
     }
 
     private void ClearTiles()
@@ -963,7 +1159,7 @@ internal sealed class CharacterBook : ColorRect
         var art = new Control { MouseFilter = MouseFilterEnum.Ignore, ClipContents = true };
         tile.AddChild(art);
         art.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-        var inset = useDefault ? 4 : 6;
+        var inset = useDefault ? 2 : 6;
         art.OffsetLeft = inset;
         art.OffsetRight = -inset;
         art.OffsetTop = inset;
@@ -994,180 +1190,190 @@ internal sealed class CharacterBook : ColorRect
     {
         var role = card.Character;
         var title = SafeTitle(card);
-        var accent = (role?.NameColor ?? new Color("c3a2e8")).Lerp(new Color("c3a2e8"), .66f);
-        var background = new ShaderMaterial { Shader = DefaultCover };
-        background.SetShaderParameter("top", accent.Darkened(.5f));
-        AddCoverLayer(art, new ColorRect { Material = background });
+        var accent = (role?.NameColor ?? CoverAccent).Lerp(CoverAccent, .66f);
+        // Keep the A artboard's coordinates and scale its artwork and typography together.
+        var canvas = new Control { Name = "DefaultCoverCanvas", Size = new Vector2(750, 1050),
+            MouseFilter = MouseFilterEnum.Ignore };
+        art.AddChild(canvas);
+        void FitCanvas()
+        {
+            var scale = Math.Min(art.Size.X / canvas.Size.X, art.Size.Y / canvas.Size.Y);
+            canvas.Scale = Vector2.One * Math.Max(.001f, scale);
+            canvas.Position = (art.Size - canvas.Size * scale) / 2;
+        }
+        art.Resized += FitCanvas;
+        FitCanvas();
 
+        PlaceCoverNode(canvas, new ColorRect
+        {
+            Color = new Color("0a0d14"), Material = new ShaderMaterial { Shader = CoverTopCorners }
+        }, 0, 0, 750, 870);
         var portrait = new TextureRect
         {
-            Name = "DefaultPortrait", Texture = image == null ? null : FramedPortrait(image),
-            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
-            StretchMode = TextureRect.StretchModeEnum.KeepAspectCovered
+            Name = "DefaultPortrait", ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            Material = new ShaderMaterial { Shader = CoverTopCorners }
         };
-        AddCoverLayer(art, portrait);
-        portrait.OffsetBottom = -50;
-        var shade = new ColorRect { Material = new ShaderMaterial { Shader = CardArtShade } };
-        AddCoverLayer(art, shade);
-        shade.OffsetBottom = -50;
-
+        PlaceCoverNode(canvas, portrait, 0, 0, 750, 870);
         var native = NativeButton(role)?.GetNodeOrNull<TextureRect>("%Icon");
-        if (native?.Texture is { } texture) portrait.Texture = FramedPortrait(texture);
-        var coverMark = image == null ? AddCoverMark(art, title, accent) : null;
+        SetPortrait(portrait, native?.Texture ?? image);
+        var coverMark = image == null ? AddCoverMark(canvas, title, accent) : null;
         if (coverMark != null) coverMark.Visible = portrait.Texture == null;
         if (native != null) _liveCovers.Add((native, portrait, image, coverMark));
+        PlaceCoverNode(canvas, new ColorRect { Material = new ShaderMaterial { Shader = CardArtShade } }, 0, 0, 750, 870);
 
-        var label = new PanelContainer();
-        label.AddThemeStyleboxOverride("panel", Plate(accent.Lightened(.28f), Colors.Transparent, 2));
-        AddCoverLayer(art, label, LayoutPreset.TopLeft);
-        label.Position = new Vector2(11, 9);
-        label.CustomMinimumSize = new Vector2(54, 14);
-        var source = Text(card.Registration == null ? Local("模组角色", "Mod") : Local("卡册角色", "Album"), 11, new Color("171420"));
+        var source = Text(Local("CharaLib · 角色卡", "CharaLib · Role card"), 14, CoverInk);
         source.HorizontalAlignment = HorizontalAlignment.Center;
-        source.MouseFilter = MouseFilterEnum.Ignore;
-        label.AddChild(source);
+        PlaceCoverNode(canvas, new ColorRect { Color = accent }, 36, 28, 164, 34);
+        PlaceCoverNode(canvas, source, 36, 28, 164, 34);
 
-        var eyelet = new Panel { CustomMinimumSize = new Vector2(9, 9) };
-        var ring = Plate(new Color("151b2a"), new Color("f3f2ee"), 5);
-        ring.SetBorderWidthAll(2);
-        eyelet.AddThemeStyleboxOverride("panel", ring);
-        AddCoverLayer(art, eyelet, LayoutPreset.CenterTop);
-        eyelet.OffsetTop = 12;
-        eyelet.OffsetBottom = 21;
-
-        if (DisplayVersion(card.Version) is { } version)
-        {
-            var edition = Text(version, 10, new Color("f3f2ee"));
-            edition.HorizontalAlignment = HorizontalAlignment.Right;
-            edition.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
-            AddCoverLayer(art, edition, LayoutPreset.TopRight);
-            edition.OffsetLeft = -82;
-            edition.OffsetRight = -10;
-            edition.OffsetTop = 8;
-            edition.OffsetBottom = 24;
-        }
+        var eyelet = new Panel();
+        eyelet.AddThemeStyleboxOverride("panel", Plate(CoverPaper, CoverPaper, 16));
+        PlaceCoverNode(canvas, eyelet, 359, 29, 32, 32);
+        var eyeletCenter = new Panel();
+        var dark = new Color("0a0d14");
+        eyeletCenter.AddThemeStyleboxOverride("panel", Plate(dark, dark, 7));
+        PlaceCoverNode(canvas, eyeletCenter, 368, 38, 14, 14);
+        var version = CoverCaption(Local($"适配 {GameCompatibility.CurrentVersion}", $"STS2 {GameCompatibility.CurrentVersion}"),
+            12, CoverPaper, CoverMono);
+        version.HorizontalAlignment = HorizontalAlignment.Right;
+        PlaceCoverNode(canvas, version, 540, 35, 174, 20);
 
         var vertical = title.Any(character => character is >= '\u3400' and <= '\u9fff');
-        var caption = Text(vertical ? VerticalTitle(title, 7) : title,
-            vertical ? Math.Min(31, 167 / Math.Clamp(title.Length, 2, 7)) : 25, Colors.White);
+        var glyphCount = new System.Globalization.StringInfo(title).LengthInTextElements;
+        var size = vertical ? Math.Min(104, 632 / Math.Clamp(glyphCount, 1, 12)) : 72;
+        var caption = CoverCaption(vertical ? VerticalTitle(title, 12) : title, size, Colors.White, CoverSerif);
         caption.Name = "DefaultCoverTitle";
         caption.VerticalAlignment = VerticalAlignment.Top;
-        caption.AddThemeFontOverride("font", HeadingTypeface);
-        caption.AddThemeColorOverride("font_shadow_color", new Color("060913b0"));
-        caption.AddThemeConstantOverride("shadow_offset_y", 2);
-        caption.AddThemeConstantOverride("line_spacing", -5);
-        if (!vertical)
+        if (vertical)
+        {
+            caption.AddThemeConstantOverride("line_spacing", size + 4 - (int)CoverSerif.GetHeight(size));
+        }
+        else
         {
             caption.AutowrapMode = TextServer.AutowrapMode.WordSmart;
             caption.MaxLinesVisible = 2;
-            caption.Resized += () => FitTitleFont(caption, 25, 19);
         }
-        caption.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
-        AddCoverLayer(art, caption, LayoutPreset.TopWide);
-        caption.OffsetLeft = 11;
-        caption.OffsetRight = -14;
-        caption.OffsetTop = 32;
-        caption.OffsetBottom = 223;
-        if (!vertical) FitTitleFont(caption, 25, 19);
+        PlaceCoverNode(canvas, caption, 40, 100, vertical ? size + 30 : 650, vertical ? 660 : 170);
 
-        var foil = new ColorRect { Color = accent };
-        AddCoverLayer(art, foil, LayoutPreset.BottomWide);
-        foil.OffsetTop = -52;
-        foil.OffsetBottom = -49;
+        var shortId = card.ModelId.Entry.Split('-').Last().Replace('_', ' ');
+        if (shortId.StartsWith("PLAYABLE ", StringComparison.OrdinalIgnoreCase))
+            shortId = shortId["PLAYABLE ".Length..];
+        var roman = CoverCaption(vertical ? VerticalTitle(shortId, 24) : shortId, 14, accent, CoverMono);
+        roman.VerticalAlignment = VerticalAlignment.Top;
+        if (vertical) roman.AddThemeConstantOverride("line_spacing", 17 - (int)CoverMono.GetHeight(14));
+        PlaceCoverNode(canvas, roman, vertical ? 54 + size : 42, vertical ? 100 : glyphCount > 15 ? 280 : 195,
+            vertical ? 27 : 580, vertical ? 490 : 24);
+
+        PlaceCoverNode(canvas, new ColorRect { Color = accent }, 0, 870, 750, 8);
         var paper = new ColorRect { Name = "DefaultCardPaper", Material = new ShaderMaterial { Shader = CardPaper } };
-        AddCoverLayer(art, paper, LayoutPreset.BottomWide);
-        paper.OffsetTop = -49;
+        PlaceCoverNode(canvas, paper, 0, 878, 750, 172);
         RenderCoverInformation(paper, card);
-
-        var frame = new Panel();
-        frame.AddThemeStyleboxOverride("panel", Plate(Colors.Transparent, new Color("d7c7e454"), 6));
-        AddCoverLayer(art, frame);
     }
-
     private static Control AddCoverMark(Control art, string title, Color accent)
     {
-        const int diameter = 84;
+        const int diameter = 240;
         var mark = new Panel { Name = "DefaultCoverMark" };
         mark.AddThemeStyleboxOverride("panel", Plate(new Color("141524"), accent.Darkened(.28f), diameter / 2));
-        AddCoverLayer(art, mark, LayoutPreset.Center);
-        mark.OffsetLeft = -diameter / 2;
-        mark.OffsetRight = diameter / 2;
-        mark.OffsetTop = -diameter / 2 - 8;
-        mark.OffsetBottom = diameter / 2 - 8;
+        PlaceCoverNode(art, mark, 356, 315, diameter, diameter);
         var name = title.Trim();
         if (name.StartsWith("The ", StringComparison.OrdinalIgnoreCase)) name = name[4..].TrimStart();
         var firstCharacter = name.Length == 0 ? "◇" : System.Globalization.StringInfo.GetNextTextElement(name);
-        var glyph = Heading(firstCharacter, 44);
+        var glyph = Heading(firstCharacter, 126);
         glyph.AddThemeColorOverride("font_color", accent.Lightened(.46f));
         glyph.HorizontalAlignment = HorizontalAlignment.Center;
         AddCoverLayer(mark, glyph);
         return mark;
     }
 
-    private static Texture2D FramedPortrait(Texture2D texture)
+    private static void SetPortrait(TextureRect portrait, Texture2D? texture)
     {
+        portrait.Texture = texture;
+        if (texture == null || portrait.Size.X <= 0 || portrait.Size.Y <= 0) return;
         var size = texture.GetSize();
-        var height = size.X * (240f / 204);
-        if (size.X <= 0 || height >= size.Y) return texture;
-        // Preserve the face or the top of a tall portrait when fitting it into the art area.
-        return new AtlasTexture { Atlas = texture, FilterClip = true,
-            Region = new Rect2(0, (size.Y - height) * .16f, size.X, height) };
+        if (size.X <= 0 || size.Y <= 0) return;
+        var pixelArt = Math.Min(size.X, size.Y) <= 96;
+        portrait.TextureFilter = pixelArt ? TextureFilterEnum.Nearest : TextureFilterEnum.Linear;
+        portrait.StretchMode = pixelArt ? TextureRect.StretchModeEnum.KeepAspectCentered : TextureRect.StretchModeEnum.KeepAspectCovered;
+        if (pixelArt) return;
+        var ratio = portrait.Size.X / portrait.Size.Y;
+        var crop = new Vector2(Math.Min(size.X, size.Y * ratio), Math.Min(size.Y, size.X / ratio));
+        if (crop.IsEqualApprox(size)) return;
+        portrait.Texture = new AtlasTexture { Atlas = texture, FilterClip = true,
+            Region = new Rect2((size - crop) * new Vector2(.58f, .16f), crop) };
     }
 
     private static void RenderCoverInformation(Control paper, RuntimeCards.AlbumCard card)
     {
-        var footer = new HBoxContainer();
-        AddCoverLayer(paper, footer);
-        footer.OffsetLeft = 9;
-        footer.OffsetRight = -8;
-        footer.OffsetTop = 5;
-        footer.OffsetBottom = -5;
-        var ink = new Color("242129");
-        var context = new VBoxContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill,
-            Alignment = BoxContainer.AlignmentMode.Center, MouseFilter = MouseFilterEnum.Ignore };
-        context.AddThemeConstantOverride("separation", 1);
-        footer.AddChild(context);
-        var prefix = SafeTitle(card) + " · ";
-        var sourceName = card.Source.StartsWith(prefix, StringComparison.Ordinal) ? card.Source[prefix.Length..] : card.Source;
-        var source = Text(sourceName, 13, ink);
-        source.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
-        source.MouseFilter = MouseFilterEnum.Ignore;
-        context.AddChild(source);
-        if (card.Author?.Trim() is { Length: > 0 } authorName && !sourceName.Equals(authorName, StringComparison.OrdinalIgnoreCase))
+        var role = card.Character;
+        var synopsis = DescriptionMarkup.Replace(card.Description ??
+            (role == null ? "" : new LocString("characters", role.CharacterSelectDesc).GetFormattedText()), "");
+        var lead = synopsis.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .FirstOrDefault() ?? card.Source;
+        PlaceCoverNode(paper, CoverCaption(lead, 24, CoverInk, CoverSerif), 36, 20, 474, 32);
+        if (!lead.Equals(card.Source, StringComparison.CurrentCultureIgnoreCase))
+            PlaceCoverNode(paper, CoverCaption(card.Source, 14, CoverMuted), 36, 54, 474, 22);
+        if (role != null)
         {
-            var author = Text(authorName, 10, new Color("5a5260"));
-            author.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
-            author.MouseFilter = MouseFilterEnum.Ignore;
-            context.AddChild(author);
+            PlaceCoverMetric(paper, role.StartingHp, Local("生命", "HP"), 540);
+            try
+            {
+                PlaceCoverMetric(paper, role.CardPool.AllCards.DistinctBy(model => model.Id).Count(),
+                    Local("张牌", "cards"), 642);
+            }
+            catch (Exception error) { Log.Warn($"[CharaLib] Card count for {card.Id}: {error.GetBaseException().Message}"); }
         }
-        if (card.Character is { } role)
+
+        var bytes = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(card.ModelId.ToString()));
+        var stripeWidth = 164f / 64;
+        for (var index = 0; index < 32; index++)
         {
-            AddMetric(footer, role.StartingHp, Local("生命", "HP"), ink);
+            var width = (bytes[index / 8] & (1 << (index % 8))) == 0 ? stripeWidth * .60f : stripeWidth * 1.6f;
+            PlaceCoverNode(paper, new ColorRect { Color = CoverInk }, 36 + index * stripeWidth * 2, 97, width, 34);
         }
+        var code = Convert.ToHexString(bytes.AsSpan(0, 2)) + "-" + Convert.ToHexString(bytes.AsSpan(2, 2));
+        PlaceCoverNode(paper, CoverCaption(code, 11, CoverInk, CoverMono), 36, 136, 164, 14);
+        var author = card.Author?.Trim();
+        if (!string.IsNullOrWhiteSpace(author))
+            PlaceCoverNode(paper, CoverCaption($"BY {author}", 12, CoverMuted, CoverMono), 216, 118, 260, 16);
+        if (DisplayVersion(card.Version) is { } version)
+            PlaceCoverNode(paper, CoverCaption(version, 12, CoverMuted, CoverMono), 216, 134, 260, 16);
+        var status = CoverCaption(card.Registration == null ? Local("已安装", "Installed") :
+            Local("卡册专属", "Album role"), 12, CoverInk, CoverMono);
+        status.HorizontalAlignment = HorizontalAlignment.Right;
+        PlaceCoverNode(paper, status, 555, 134, 159, 16);
     }
 
+    private static void PlaceCoverMetric(Control paper, int value, string caption, int x)
+    {
+        var digits = value.ToString();
+        var numberSize = Math.Min(34, 92 / Math.Max(1, digits.Length));
+        var numberWidth = (int)MathF.Ceiling(CoverMono.GetStringSize(digits, fontSize: numberSize).X);
+        PlaceCoverNode(paper, CoverCaption(digits, numberSize, CoverInk, CoverMono), x, 20, numberWidth + 2, 40);
+        PlaceCoverNode(paper, CoverCaption(caption, 13, CoverMuted), x + numberWidth + 6, 36, 47, 20);
+    }
+
+    private static Label CoverCaption(string text, int size, Color color, Font? font = null)
+    {
+        var label = Text(text, size, color);
+        label.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+        label.ClipText = true;
+        if (font != null) label.AddThemeFontOverride("font", font);
+        return label;
+    }
+
+    private static void PlaceCoverNode(Control parent, Control child, float x, float y, float width, float height)
+    {
+        child.MouseFilter = MouseFilterEnum.Ignore;
+        parent.AddChild(child);
+        child.Position = new Vector2(x, y);
+        child.Size = new Vector2(width, height);
+    }
     private static string? DisplayVersion(string? version) => version?.Trim() switch
     {
         null or "" => null,
         var text when text.StartsWith("v", StringComparison.OrdinalIgnoreCase) => text,
         var text => "v" + text
     };
-
-    private static void AddMetric(HBoxContainer footer, int value, string label, Color ink)
-    {
-        var column = new VBoxContainer { Alignment = BoxContainer.AlignmentMode.Center, MouseFilter = MouseFilterEnum.Ignore,
-            CustomMinimumSize = new Vector2(31, 0) };
-        column.AddThemeConstantOverride("separation", -4);
-        footer.AddChild(column);
-        var number = Text(value.ToString(), 19, ink);
-        number.HorizontalAlignment = HorizontalAlignment.Center;
-        number.MouseFilter = MouseFilterEnum.Ignore;
-        column.AddChild(number);
-        var caption = Text(label, 10, ink);
-        caption.HorizontalAlignment = HorizontalAlignment.Center;
-        caption.MouseFilter = MouseFilterEnum.Ignore;
-        column.AddChild(caption);
-    }
 
     private static void AddCoverLayer(Control parent, Control child, LayoutPreset layout = LayoutPreset.FullRect)
     {
@@ -1178,13 +1384,8 @@ internal sealed class CharacterBook : ColorRect
 
     private void UpdateSelection()
     {
-        foreach (var (id, tile) in _tiles)
-        {
-            var selected = id == _current?.Id;
-            var style = Plate(Surface, selected ? Gold : Border, ControlRadius);
-            if (selected) style.SetBorderWidthAll(3);
-            tile.AddThemeStyleboxOverride("normal", style);
-        }
+        _coldPreview = null;
+        foreach (var tile in _tiles.Values) tile.QueueRedraw();
         _characterName.Text = _current == null ? Local("角色详情", "Character details") : SafeTitle(_current);
         _characterName.TooltipText = _current == null ? "" : _characterName.Text;
         FitCharacterTitle();
@@ -1230,29 +1431,44 @@ internal sealed class CharacterBook : ColorRect
         var hidden = _current != null && RuntimeCards.IsHidden(_current);
         var role = _current?.Character;
         var collection = PoolCards();
-        _stats.Text = role == null ? (_current == null ? "" : hidden
-            ? Local("放回卡册后可查看卡池", "Restore this card to view its card pool")
-            : Local("选用后加载角色和卡池", "Character loads on selection")) :
-            Local($"生命 {role.StartingHp}/{role.StartingHp}      卡牌 {collection.Length} 张",
-                $"{role.StartingHp}/{role.StartingHp} HP      {collection.Length} cards");
-        var description = role == null ? "" : new LocString("characters", role.CharacterSelectDesc).GetFormattedText();
-        _description.Text = _current == null
+        _coldPreview = role == null && _current != null ? RuntimeCards.PreviewFor(_current) : null;
+        var storedCards = _coldPreview?.Cards ?? [];
+        var cardCount = _coldPreview?.Cards.Length ?? collection.Length;
+        var hp = role?.StartingHp ?? _coldPreview?.StartingHp;
+        _stats.Text = hp is { } value ? Local($"生命 {value}/{value}      卡牌 {cardCount} 张",
+            $"{value}/{value} HP      {cardCount} cards")
+            : _current == null ? "" : Local("这张卡尚无详细卡池预览", "A detailed card pool preview isn't available yet");
+        if (!string.IsNullOrWhiteSpace(_coldPreview?.Title))
+        {
+            _characterName.Text = _coldPreview.Title;
+            _characterName.TooltipText = _characterName.Text;
+            FitCharacterTitle();
+        }
+        var description = role == null ? _coldPreview?.Description ?? ""
+            : new LocString("characters", role.CharacterSelectDesc).GetFormattedText();
+        _description.Text = DescriptionMarkup.Replace(_current == null
             ? Local("选择一张卡查看角色、初始遗物和完整卡池。", "Select a card to see its character, starting relic and card pool.")
-            : _current.Description ?? description;
+            : _current.Description ?? description, "");
+        _description.TooltipText = _description.Text;
         _description.Visible = !string.IsNullOrWhiteSpace(_description.Text);
+        _description.CustomMinimumSize = new Vector2(0, _description.Visible
+            ? 2 * _description.GetLineHeight() + _description.GetThemeConstant("line_spacing") + 2 : 0);
         var relic = role?.StartingRelics.FirstOrDefault();
-        _relicName.Text = relic?.Title.GetFormattedText() ?? "";
-        _relicText.Text = relic == null ? "" : RelicDescription(relic, role!,
+        _relicName.Text = relic?.Title.GetFormattedText() ?? _coldPreview?.Relic?.Title ?? "";
+        _relicText.BbcodeEnabled = relic != null;
+        _relicText.Text = relic == null ? _coldPreview?.Relic?.Description ?? "" : RelicDescription(relic, role!,
             hidden || RegisteredCharacters.IsInactive(role!.GetType()));
+        _relicText.TooltipText = DescriptionMarkup.Replace(_relicText.Text, "");
         _relicImage.Texture = relic?.Icon;
-        (_relicImage.GetParent() as Control)!.Visible = relic != null;
+        _relicImage.Visible = relic != null;
+        (_relicImage.GetParent() as Control)!.Visible = relic != null || _coldPreview?.Relic != null;
         _characterInfo.Text = _current == null ? "" : string.Join("  ·  ", new[] {
             _current.Source, _current.Author, DisplayVersion(_current.Version),
             hidden ? Local("已移出", "Archived") : null }.Where(text => !string.IsNullOrWhiteSpace(text))
             .Select(text => text!.Trim()).Distinct(StringComparer.OrdinalIgnoreCase));
-        _allCards.Text = Local($"查看全部 {collection.Length} 张 ›", $"View {collection.Length} cards ›");
-        _allCards.Disabled = collection.Length == 0;
-        _poolSection.Visible = collection.Length != 0;
+        _allCards.Text = Local($"查看全部 {cardCount} 张 ›", $"View {cardCount} cards ›");
+        _allCards.Disabled = cardCount == 0;
+        _poolSection.Visible = cardCount != 0;
         ClearPreviews(_preview);
         var sample = (role?.StartingDeck ?? []).Concat(collection).DistinctBy(card => card.Id).Take(5);
         foreach (var card in sample)
@@ -1261,11 +1477,22 @@ internal sealed class CharacterBook : ColorRect
             _preview.AddChild(holder);
             DrawCard(holder, card);
         }
+        foreach (var card in storedCards.OrderByDescending(card => card.Starter).Take(5))
+        {
+            var holder = new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            _preview.AddChild(holder);
+            DrawStoredCard(holder, card, compact: true);
+        }
         ClearChildren(_distribution);
         if (collection.Length > 0)
         {
             RenderBreakdown(Local("类型", "Type"), collection.GroupBy(card => card.Type).Select(group => (group.Key.ToString(), group.Count())));
             RenderBreakdown(Local("稀有度", "Rarity"), collection.GroupBy(card => card.Rarity).Select(group => (group.Key.ToString(), group.Count())));
+        }
+        else if (storedCards.Length > 0)
+        {
+            RenderBreakdown(Local("类型", "Type"), storedCards.GroupBy(card => card.Type).Select(group => (group.Key, group.Count())));
+            RenderBreakdown(Local("稀有度", "Rarity"), storedCards.GroupBy(card => card.Rarity).Select(group => (group.Key, group.Count())));
         }
         UpdateActions(role);
     }
@@ -1276,8 +1503,11 @@ internal sealed class CharacterBook : ColorRect
         _archive.Visible = _current?.CanArchive == true;
         _archive.Text = hidden ? Local("放回卡册", "Restore card") : Local("移出卡册", "Archive card");
         var locked = NativeButton(role)?.IsLocked == true;
-        _select.Disabled = _current == null || hidden || locked || RuntimeCards.NeedsRestart;
-        _select.Text = locked ? Local("尚未解锁", "Locked") : Local("选用这张卡", "Select character");
+        var multiplayer = _screen.Lobby.NetService.Type.IsMultiplayer();
+        var sdkInMultiplayer = multiplayer && _current?.Registration != null;
+        _select.Disabled = _current == null || hidden || locked || sdkInMultiplayer || RuntimeCards.NeedsRestart;
+        _select.Text = sdkInMultiplayer ? Local("此 SDK 角色需单人选用", "Single-player SDK role")
+            : locked ? Local("尚未解锁", "Locked") : Local("选用这张卡", "Select character");
         var queuedVersion = _current == null ? null : RuntimeCards.QueuedVersion(_current);
         _pendingUpdate.Visible = queuedVersion != null;
         _pendingVersion.Text = queuedVersion == null ? "" : Local($"待更新 · {queuedVersion}", $"Update queued · {queuedVersion}");
@@ -1327,9 +1557,15 @@ internal sealed class CharacterBook : ColorRect
         var nativeSelectionStarted = false;
         try
         {
-            var character = requested.Registration == null
-                ? requested.Character
-                : RegisteredCharacters.Activate(requested.ModelId);
+            if (requested.Digest != null && _screen.Lobby.NetService.Type.IsMultiplayer())
+            {
+                AlbumMultiplayer.Select(_screen.Lobby, requested);
+                UpdateEntry();
+                Close();
+                return;
+            }
+            var character = requested.Digest != null ? RuntimeCards.LoadStored(requested)
+                : requested.Registration == null ? requested.Character : RegisteredCharacters.Activate(requested.ModelId);
             if (character != null && NativeButton(character) == null) Synchronize(character);
             var button = NativeButton(character) ?? throw new InvalidOperationException(
                 Local("无法准备这个角色的选人界面。", "The character could not be prepared for selection."));
@@ -1498,8 +1734,10 @@ internal sealed class CharacterBook : ColorRect
     private void OpenCardList()
     {
         if (!_opening || CharaDialog.AnyOpen(this)) return;
-        var cards = PoolCards();
-        if (cards.Length == 0) return;
+        var choices = PoolCards().Select(card => new PreviewChoice(card.Id.Entry, card.Title, host => DrawCard(host, card)))
+            .Concat((_coldPreview?.Cards ?? []).Select(card => new PreviewChoice(card.Id, card.Title,
+                host => DrawStoredCard(host, card, compact: false)))).ToArray();
+        if (choices.Length == 0) return;
         var dialog = new CharaDialog("AlbumCardList", Local($"{_characterName.Text} · 卡池", $"{_characterName.Text} · Card pool"));
         var row = new HBoxContainer { SizeFlagsVertical = SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 392) };
         row.AddThemeConstantOverride("separation", 24);
@@ -1531,30 +1769,33 @@ internal sealed class CharacterBook : ColorRect
         noResults.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         noResults.HorizontalAlignment = HorizontalAlignment.Center;
         AddCoverLayer(preview, noResults);
-        var choices = cards.Select(card => (Card: card, Title: card.Title)).ToArray();
-        CardModel[] visible = [];
-        CardModel? lastSelected = null;
+        PreviewChoice[] visible = [];
+        PreviewChoice? lastSelected = null;
 
         void ResetPreview()
         {
             foreach (var rendered in preview.GetChildren().OfType<NCard>().ToArray()) ReturnPreview(rendered);
+            if (preview.GetNodeOrNull<PanelContainer>("StoredCardPreview") is { } stored)
+            {
+                preview.RemoveChild(stored);
+                stored.QueueFree();
+            }
         }
         void Display(int index)
         {
             ResetPreview();
             if ((uint)index < visible.Length)
-                DrawCard(preview, visible[index]);
+                visible[index].Draw(preview);
         }
 
         void Filter(string input)
         {
             var query = input.Trim();
-            var matches = choices.Where(choice => choice.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
-                choice.Card.Id.Entry.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
-            visible = matches.Select(choice => choice.Card).ToArray();
+            visible = choices.Where(choice => choice.Title.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+                choice.Id.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
             list.Clear();
-            foreach (var choice in matches) list.AddItem(choice.Title);
-            resultCount.Text = $"{visible.Length} / {cards.Length}";
+            foreach (var choice in visible) list.AddItem(choice.Title);
+            resultCount.Text = $"{visible.Length} / {choices.Length}";
             noResults.Visible = visible.Length == 0;
             if (visible.Length == 0)
             {
@@ -1577,6 +1818,50 @@ internal sealed class CharacterBook : ColorRect
         dialog.ShowWithin(this, new Vector2I(1010, 645), list);
         Filter("");
     }
+
+    private sealed record PreviewChoice(string Id, string Title, Action<Control> Draw);
+
+    private static void DrawStoredCard(Control host, CharacterPreviewCard card, bool compact)
+    {
+        var panel = new PanelContainer { Name = "StoredCardPreview", ClipContents = true };
+        panel.AddThemeStyleboxOverride("panel", Plate(Surface, compact ? Border : Surface, ControlRadius,
+            compact ? 9 : 20, compact ? 8 : 17, borderWidth: compact ? 1 : 0));
+        AddCoverLayer(host, panel);
+        var fields = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        fields.AddThemeConstantOverride("separation", compact ? 6 : 10);
+        panel.AddChild(fields);
+        var title = Text(card.Title, compact ? SmallSize : 29, Ink);
+        title.Name = "StoredCardTitle";
+        title.CustomMinimumSize = new Vector2(0, compact ? 48 : 42);
+        if (compact)
+        {
+            title.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+            title.MaxLinesVisible = 2;
+        }
+        title.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+        fields.AddChild(title);
+        var tags = new[] { compact || card.Cost == "–" ? card.Cost : Local($"{card.Cost} 费", $"{card.Cost} energy"),
+            !compact && card.StarCost is { } stars ? Local($"{stars} 星", $"{stars} stars") : null,
+            PreviewType(card.Type), compact ? null : PreviewType(card.Rarity),
+            !compact && card.Starter ? Local("初始牌组", "Starting deck") : null };
+        var metadata = Metadata(string.Join(" · ", tags.Where(tag => !string.IsNullOrEmpty(tag))),
+            compact ? 16 : SmallSize, Muted);
+        metadata.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+        fields.AddChild(metadata);
+        if (compact) return;
+        fields.AddChild(new RichTextLabel
+        {
+            Name = "StoredCardRules", Text = card.Description,
+            SizeFlagsVertical = SizeFlags.ExpandFill, AutowrapMode = TextServer.AutowrapMode.WordSmart
+        });
+    }
+
+    private static string PreviewType(string value) => value switch
+    {
+        "Attack" => Local("攻击", value), "Skill" => Local("技能", value), "Power" => Local("能力", value),
+        "Basic" => Local("基础", value), "Common" => Local("普通", value), "Uncommon" => Local("罕见", value),
+        "Rare" => Local("稀有", value), "Ancient" => Local("先古", value), _ => value
+    };
 
     private static void DrawCard(Control host, CardModel model)
     {
@@ -1656,7 +1941,8 @@ internal sealed class CharacterBook : ColorRect
                 "Quest" => ("任务", new Color("b6b8ba")),
                 _ => (key, new Color("b6b8ba"))
             };
-            var bar = new ColorRect { Color = color, SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsStretchRatio = count };
+            var swatch = color.Lerp(new Color(color.V, color.V, color.V), .16f);
+            var bar = new ColorRect { Color = swatch, SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsStretchRatio = count };
             track.AddChild(bar);
             legend.AddChild(Text(Local($"{label} {count}", $"{key} {count}"), SmallSize, color));
         }

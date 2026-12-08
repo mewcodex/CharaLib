@@ -1,6 +1,7 @@
 """Render the CharaLib cover and paper tag as editable PNG templates."""
 
 import argparse
+import hashlib
 import json
 from functools import lru_cache
 from pathlib import Path
@@ -103,13 +104,18 @@ def render(data: dict, root: Path) -> Image.Image:
     description = data.get("description", "")
     hp, count = data.get("hp", ""), data.get("cards", "")
     if not tag:
-        art(box(0, 0, 750, 870), data.get("center", [.66, .50]))
-        shade = Image.new("RGBA", (width, round(870 * sy)), (0, 0, 0, 0))
-        shade_draw = ImageDraw.Draw(shade)
-        fade_width = max(1, round(380 * sx))
-        for x in range(fade_width):
-            opacity = round(199 * (1 - x / fade_width) ** 1.45)
-            shade_draw.line((x, 0, x, shade.height - 1), fill=(6, 9, 18, opacity))
+        art(box(0, 0, 750, 870), data.get("center", [.50, .50]))
+        shade = Image.new("RGBA", (width, round(870 * sy)), (7, 10, 18, 0))
+        left = [
+            .84 - .29 * x / (150 * sx) if x < 150 * sx
+            else .55 * max(0, 1 - (x / sx - 150) / 160)
+            for x in range(width)
+        ]
+        top = [.72 * max(0, 1 - y / (140 * sy)) for y in range(shade.height)]
+        mask = Image.frombytes("L", shade.size, bytes(
+            round(255 * (1 - (1 - row) * (1 - column))) for row in top for column in left
+        ))
+        shade.putalpha(mask)
         image.paste(shade, (0, 0), shade)
         header(36)
         if any("\u3400" <= glyph <= "\u9fff" for glyph in title):
@@ -118,16 +124,29 @@ def render(data: dict, root: Path) -> Image.Image:
                 text(40, 100 + index * (size + 4), glyph, size, "#ffffff", style="heading", anchor="lt")
             for index, glyph in enumerate(subtitle[:28]):
                 if glyph != " ":
-                    text(56 + size, 110 + index * 16, glyph, 13, accent, style="mono", anchor="ma")
+                    text(54 + size, 100 + index * 17, glyph, 14, accent, style="mono", anchor="la")
         else:
             text(38, 110, title, 72, "#ffffff", style="heading", limit=650)
             text(42, 196, subtitle, 18, accent, style="mono", limit=580)
         draw.rectangle(box(0, 870, 750, 878), fill=accent)
-        text(36, 895, tagline, 24, style="serif", limit=470)
-        text(36, 933, description, 13.5, muted, limit=465)
+        text(36, 898, tagline, 24, style="serif", limit=474)
+        text(36, 932, description, 13.5, muted, limit=474)
         metric(540, 898, hp, "生命")
-        metric(641, 898, count, "张牌")
-        footer(36, 977)
+        metric(642, 898, count, "张牌")
+        stamp = hashlib.sha256(str(data.get("id", title)).encode()).digest()
+        code = data.get("print_id") or f"{stamp[:2].hex().upper()}-{stamp[2:4].hex().upper()}"
+        stripe = 164 / 64
+        for index in range(32):
+            x = 36 + index * 2 * stripe
+            stripe_width = 1.6 if stamp[index // 8] & (1 << (index % 8)) else .6
+            draw.rectangle(box(x, 975, x + stripe * stripe_width, 1009), fill=ink)
+        text(36, 1014, code, 11, style="mono", limit=164)
+        author = data.get("author", "")
+        if author:
+            text(216, 996, f"BY {author}", 12, muted, style="mono", limit=265)
+        if data.get("version"):
+            text(216, 1012, f"v{data['version']}", 12, muted, style="mono")
+        text(714, 1012, "拖入游戏导入", 12, anchor="ra")
     else:
         header(40)
         art(box(40, 84, 710, 461), data.get("center", [.50, .50]))

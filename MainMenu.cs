@@ -137,7 +137,8 @@ internal static class MainMenu
     }
 
     internal static bool OwnsEntry(NMainMenu menu, Control? focus) =>
-        focus != null && focus.GetParent() == menu && (focus.Name == ImportEntryName || focus.Name == UpdateEntryName);
+        focus != null && focus.GetParent() == menu &&
+        (focus.Name == ImportEntryName || focus.Name == UpdateEntryName);
 
     internal static CharacterModel Import(NMainMenu menu, CharacterCard card)
     {
@@ -147,6 +148,16 @@ internal static class MainMenu
         var character = RuntimeCards.Import(card);
         RefreshAfterImport(menu, book, character);
         return character;
+    }
+
+    internal static RuntimeCards.AlbumCard Collect(NMainMenu menu, CharacterCard card)
+    {
+        var book = ActiveBook(menu);
+        if (menu.SubmenuStack.SubmenusOpen && book == null)
+            throw new InvalidOperationException("请在主菜单或打开的角色卡册导入。");
+        var collected = RuntimeCards.Collect(card);
+        book?.ShowCollected(collected);
+        return collected;
     }
 
     internal static void RefreshAfterImport(NMainMenu menu, CharacterBook? book, CharacterModel character)
@@ -224,9 +235,9 @@ internal static class MultiplayerInvite
     {
         if (!RuntimeCards.HasHotModels && !RuntimeCards.NeedsRestart) return true;
         if (!CharaDialog.AnyOpen(__instance))
-            CharaDialog.Message(__instance, "CharacterCardMultiplayer", Local("本次游戏仅支持单人", "Single-player session"),
-                Local("本次游戏已加载额外角色模型。要加入联机，请关闭 CharaLib 后重启游戏。",
-                    "This session loaded additional character models. Disable CharaLib and restart to join multiplayer."));
+            CharaDialog.Message(__instance, "CharacterCardMultiplayer", Local("请重启后加入联机", "Restart before joining"),
+                Local("当前进程已载入上一局的卡册角色。重启后收藏仍在，可直接加入联机。",
+                    "The process still has album characters loaded from a previous selection. Restart to join with the collection intact."));
         __result = Task.CompletedTask;
         return false;
     }
@@ -341,9 +352,11 @@ internal static class ContinueWithCharacter
         try
         {
             if (RegisteredCharacters.DefinitionFor(id) != null && RegisteredCharacters.Active?.Id != id)
+            {
                 RegisteredCharacters.Activate(id);
+            }
             if (restoreArchived && ModelDb.GetByIdOrNull<CharacterModel>(id) == null)
-                RuntimeCards.RestoreArchivedCharacter(id);
+                RuntimeCards.RestoreSavedCharacter(id);
             if (ModelDb.GetByIdOrNull<CharacterModel>(id) == null) return false;
             RuntimeCards.IncludeArchivedCharacterForResume(id);
             return true;
@@ -364,7 +377,7 @@ internal static class MissingContinuePreview
         if (result is { Success: true, SaveData: { } run } &&
             run.Players.FirstOrDefault()?.CharacterId is { } id &&
             !ContinueWithCharacter.Resolve(id))
-            result = RuntimeCards.MayHaveArchivedCharacter(id)
+            result = RuntimeCards.MayHaveStoredCharacter(id)
                 ? null // An archived role may still be available when the player chooses Continue.
                 : new ReadSaveResult<SerializableRun>(ReadSaveStatus.ValidationFailed);
     }

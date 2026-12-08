@@ -91,17 +91,17 @@ internal static class CharacterCardUpdatesDialog
     {
         if (updates.Length == 0) return Local("没有待安装的角色卡更新。", "There are no queued character card updates.");
         if (updates.All(update => update.Archived))
-            return Local("归档角色放回卡册后，才会在下次符合条件的启动时安装更新。",
-                "Restore archived characters to the album to make their updates eligible at the next restart.");
+            return Local("归档角色放回卡册后，可在单人模式选用时尝试更新。",
+                "Restore an archived character to the album before selecting it in single-player to update.");
         return CharacterCardUpdateSession.GetWait() switch
         {
-            CharacterUpdateWait.SavedRun => Local("本机还有未结束的模组存档。结束这些对局后重启游戏，即可尝试安装更新。",
-                "This computer has unfinished modded runs. Finish them and restart the game to apply queued updates."),
+            CharacterUpdateWait.SavedRun => Local("本机还有未结束的模组存档。结束这些对局后，可在单人模式选用角色时尝试更新。",
+                "This computer has unfinished modded runs. Finish them before selecting the role in single-player to update."),
             CharacterUpdateWait.SaveCheckUnavailable => Local("暂时无法检查模组存档。恢复存档目录的读取权限后重启游戏。",
                 "The game couldn't check its modded saves. Check that the save folder is readable, then restart."),
-            CharacterUpdateWait.LibraryBusyAtStartup => Local("上次启动时无法独占卡库。关闭使用同一卡库的其他游戏，再重启。",
-                "The library was in use at startup. Close the other games using this library, then restart."),
-            _ => Local("游戏会在下次启动时尝试安装更新。", "The game will try to install the queued updates on restart.")
+            CharacterUpdateWait.LibraryBusyAtStartup => Local("其他游戏正在使用卡库。关闭后，可在单人模式再次选用角色以尝试更新。",
+                "Another session is using the card library. Close it before selecting the role in single-player to update."),
+            _ => Local("重启后，在单人模式选用角色时会尝试更新。", "After a restart, selecting the role in single-player will try the update.")
         };
     }
 }

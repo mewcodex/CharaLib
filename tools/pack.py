@@ -224,7 +224,7 @@ def _write_atomic(destination: Path, data: bytes) -> None:
 
 def pack(manifest: Path, cover: bytes, destination: Path, character: str, after_models: str | None,
          synchronous_run_preload: bool = False, settings_entry: str | None = None,
-         description: str | None = None, game: str = DEFAULT_GAME):
+         description: str | None = None, game: str = DEFAULT_GAME, preview: Path | None = None):
     if game not in SUPPORTED_GAMES:
         raise ValueError(f"Choose a supported STS2 version: {', '.join(SUPPORTED_GAMES)}.")
     manifest_bytes = _read_file(manifest, MANIFEST_LIMIT)
@@ -249,6 +249,19 @@ def pack(manifest: Path, cover: bytes, destination: Path, character: str, after_
         raise ValueError("Role-card metadata is too large. Shorten the description.")
     remaining = LIMIT - len(metadata_bytes) - len(manifest_bytes)
     entries = {"card.json": metadata_bytes, "mod.json": manifest_bytes}
+    default_preview = manifest.with_suffix(".preview.json")
+    preview = preview or (default_preview if default_preview.is_file() else None)
+    if preview is not None:
+        if destination.resolve() == preview.resolve():
+            raise ValueError("Choose an output filename different from the preview JSON.")
+        data = _read_file(preview, min(512 * 1024, remaining))
+        record = json.loads(data)
+        if not isinstance(record, dict) or not isinstance(record.get("cards"), list) or not (
+            type(record.get("startingHp")) is int and record["startingHp"] > 0
+        ):
+            raise ValueError("Use the preview JSON exported by CharaLibApi.ExportPreview.")
+        entries["preview.json"] = data
+        remaining -= len(data)
     for name, path in files.items():
         data = _read_file(path, remaining)
         remaining -= len(data)
@@ -279,12 +292,14 @@ def main():
                         help="Load this character's run assets sequentially on the game thread")
     parser.add_argument("--settings-entry", help="Optional package-owned static void method accepting Godot.Control")
     parser.add_argument("--description", help="Optional description shown in the in-game album")
+    parser.add_argument("--preview", type=Path,
+                        help="Album details exported by CharaLib (defaults to the manifest's .preview.json sidecar)")
     args = parser.parse_args()
     try:
         if args.cover.resolve() == args.output.resolve():
             raise ValueError("Choose an output filename different from the original cover.")
         pack(args.manifest, _read_file(args.cover, LIMIT), args.output, args.character, args.after_models,
-             args.synchronous_run_preload, args.settings_entry, args.description, game=args.game)
+             args.synchronous_run_preload, args.settings_entry, args.description, game=args.game, preview=args.preview)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(args.output)

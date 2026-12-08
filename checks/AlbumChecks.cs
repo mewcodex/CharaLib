@@ -41,6 +41,16 @@ internal static class AlbumChecks
             await UpdateChecks.Run(menu, mode);
             return;
         }
+        if (mode.StartsWith("multiplayer-", StringComparison.Ordinal))
+        {
+            await MultiplayerChecks.Run(menu, mode);
+            return;
+        }
+        if (mode == "preview-isolation")
+        {
+            await CheckPreviewIsolation(menu);
+            return;
+        }
         if (mode == "unsupported")
         {
             Probe.Check(!Harmony.GetAllPatchedMethods().Any(method =>
@@ -87,10 +97,11 @@ internal static class AlbumChecks
                 !RuntimeCards.HasHotModels, "browsing the archived cover needs no character code");
             Press(book, "ArchiveCharacterCard");
             var restored = RuntimeCards.Album.Single(entry => entry.Id == card.Id);
-            Probe.Check(!RuntimeCards.IsHidden(restored) && restored.Character != null && !multiplayer.IsEnabled,
-                "restoring the archived card loads it and disables multiplayer for this process");
+            Probe.Check(!RuntimeCards.IsHidden(restored) && restored.Character == null && multiplayer.IsEnabled,
+                "restoring the archived card to the catalogue leaves its models unloaded");
             Press(book, "SelectAlbumCharacter");
-            Probe.Check(Buttons(selector).Any(button => button.Character == restored.Character && button.IsSelected),
+            restored = RuntimeCards.Album.Single(entry => entry.Id == card.Id);
+            Probe.Check(restored.Character != null && Buttons(selector).Any(button => button.Character == restored.Character && button.IsSelected),
                 "the restored card is selectable through the native character screen");
             Log.Info("CHARALIB_ALBUM PASS archive");
             return;
@@ -240,12 +251,12 @@ internal static class AlbumChecks
                 var paper = tile.FindChild("DefaultCardPaper", true, false) as ColorRect;
                 var title = tile.FindChild("DefaultCoverTitle", true, false) as Label;
                 var vertical = card.Title.Any(c => c is >= '\u3400' and <= '\u9fff');
-                Probe.Check(portrait?.Texture != null && paper?.Size.Y is >= 47 and <= 52 &&
-                            portrait.StretchMode == TextureRect.StretchModeEnum.KeepAspectCovered &&
+                Probe.Check(portrait?.Texture != null && paper?.Position == new Vector2(0, 878) &&
+                            portrait.Size == new Vector2(750, 870) && paper.Size == new Vector2(750, 172) &&
                             title?.Text.Replace("\n", "") == card.Title &&
                             title.Text.Contains('\n') == vertical &&
-                            Mathf.IsEqualApprox(title.Position.X - portrait.Position.X, 11),
-                    $"{card.Title} follows the A cover's title, full-art and narrow information layout " +
+                            title.Position == new Vector2(40, 100),
+                    $"{card.Title} follows the A cover's measured title, artwork and paper positions " +
                     $"(portrait {portrait?.Size}, paper {paper?.Size}, title offset {title?.Position})");
             }
             Probe.Check(Buttons(screen).Any(button => button.Character is Ironclad && button.Visible),
@@ -401,36 +412,141 @@ internal static class AlbumChecks
         Log.Info("CHARALIB_ALBUM PASS sdk");
     }
 
+    private static async Task CheckPreviewIsolation(NMainMenu menu)
+    {
+        var paths = System.Environment.GetEnvironmentVariable("CHARALIB_PREVIEW_PROBES")!.Split('|');
+        var packages = paths.Select(path => CharacterCard.Read(path)).ToArray();
+        var originalPools = ModelDb.AllCharacterCardPools.Select(pool => pool.Id).ToHashSet();
+        var originalCards = ModelDb.AllCards.Select(card => card.Id).ToHashSet();
+        foreach (var package in packages) MainMenu.Collect(menu, package);
+        var selector = menu.SubmenuStack.GetSubmenuType<NCharacterSelectScreen>();
+        selector.InitializeSingleplayer();
+        menu.SubmenuStack.Push(selector);
+        var book = CharacterBook.Find(selector)!;
+        book.Open();
+        var tree = menu.GetTree();
+        await Probe.Until(tree, () => book.IsVisibleInTree(), "the album opens before any models load");
+        foreach (var package in packages)
+        {
+            Press(book, "AlbumCard_" + package.Id);
+            var preview = package.Preview ?? throw new InvalidOperationException("The probe needs packaged details.");
+            var poolButton = (Button)book.FindChild("ViewAllRoleCards", true, false)!;
+            Probe.Check(poolButton.IsVisibleInTree() && !poolButton.Disabled &&
+                poolButton.Text.Contains(preview.Cards.Length.ToString(), StringComparison.Ordinal),
+                $"the detail pane opens the full stored pool for {package.Id} by default");
+            Press(book, "ViewAllRoleCards");
+            var dialog = book.GetNode<CharaDialog>("AlbumCardList");
+            var results = (ItemList)dialog.FindChild("RoleCardResults", true, false)!;
+            var cardText = (RichTextLabel)dialog.FindChild("StoredCardRules", true, false)!;
+            Probe.Check(results.ItemCount == preview.Cards.Length && cardText.Text == preview.Cards[0].Description &&
+                preview.Cards.Any(card => card.Description.Length > 0),
+                "the cold card list displays the exported rules without constructing a CardModel");
+            var title = (Label)dialog.FindChild("StoredCardTitle", true, false)!;
+            await Probe.Until(tree, () => title.GetVisibleLineCount() > 0, "the stored card title fits the detail area");
+            await Capture(tree, "cold-pool-" + package.Id);
+            dialog.Dismiss();
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        }
+        Probe.Check(!RuntimeCards.HasHotModels && originalPools.SetEquals(ModelDb.AllCharacterCardPools.Select(pool => pool.Id)) &&
+            originalCards.SetEquals(ModelDb.AllCards.Select(card => card.Id)),
+            "browsing every detail and card list leaves the game's card and pool registries untouched");
+        var chosen = packages[0];
+        Press(book, "AlbumCard_" + chosen.Id);
+        Press(book, "SelectAlbumCharacter");
+        var character = RuntimeCards.Album.Single(card => card.Id == chosen.Id).Character
+            ?? throw new InvalidOperationException("The selected package did not load.");
+        var run = await Probe.StartNativeRun(character, "CHARALIBPREVIEW");
+        Probe.Check(run.Players.Single().Character.Id == character.Id &&
+            packages.Skip(1).All(pack => RuntimeCards.Album.Single(card => card.Id == pack.Id).Character == null &&
+                ModelDb.GetByIdOrNull<CharacterModel>(pack.DeclaredCharacterId) == null) &&
+            ModelDb.AllCharacterCardPools.All(pool => originalPools.Contains(pool.Id) || pool == character.CardPool),
+            "only the chosen role and its pool are available in the run");
+        Log.Info("CHARALIB_ALBUM PASS preview-isolation");
+    }
+
     private static async Task CheckLongCatalogue(NMainMenu menu, CharacterBook album)
     {
         var tree = menu.GetTree();
         var cards = RuntimeCards.Album.ToArray();
         Probe.Check(cards.Length == 15 && cards.All(card => card.Character == null) && !RuntimeCards.HasHotModels,
             "the 15 registered role previews remain cold");
-        var scroll = (ScrollContainer)album.FindChild("AlbumCards", true, false)!;
+        var area = (Control)album.FindChild("AlbumCards", true, false)!;
+        var grid = (GridContainer)album.FindChild("AlbumCardGrid", true, false)!;
         var search = (LineEdit)album.FindChild("SearchAlbumRoles", true, false)!;
         var next = (Button)album.FindChild("NextAlbumPage", true, false)!;
         var previous = (Button)album.FindChild("PreviousAlbumPage", true, false)!;
+        var expand = (Button)album.FindChild("ExpandAlbumCatalogue", true, false)!;
+        var details = (Control)album.FindChild("AlbumDetails", true, false)!;
         var import = (Button)(album.FindChild("ImportFromAlbumToolbar", true, false) ??
             album.FindChild("ImportFromAlbum", true, false))!;
         var status = (Label?)album.FindChild("AlbumResultCount", true, false);
         var picker = menu.GetNode<FileDialog>("CharacterCardFile");
-        var first = (Button)album.FindChild("AlbumCard_" + cards[0].Id, true, false)!;
         var lastRole = cards[^1];
         await Capture(tree, "catalogue");
-        Probe.Check(import.IsVisibleInTree() && !scroll.IsAncestorOf(import) && scroll.ScrollVertical == 0 &&
-                    scroll.GetGlobalRect().Encloses(first.GetGlobalRect()),
-            $"import and the entire first role are visible when the catalogue opens (scroll {scroll.ScrollVertical})");
+        Probe.Check(import.IsVisibleInTree() && !area.IsAncestorOf(import) && area is not ScrollContainer,
+            "the import toolbar remains above the unscrollable card page");
         var columns = (HBoxContainer)album.FindChild("AlbumAnimatedColumns", true, false)!;
         Probe.Check(Mathf.Abs(columns.GetChild<Control>(0).Size.X - columns.GetChild<Control>(1).Size.X) <= 70,
             "the import and search row leaves balanced space for card details");
 
+        void CheckPage(int firstIndex, int count)
+        {
+            var tiles = grid.GetChildren().OfType<Button>().Where(tile => tile.IsVisibleInTree()).ToArray();
+            var expected = cards.Skip(firstIndex).Take(count).Select(card => "AlbumCard_" + card.Id);
+            var pages = next.GetParent<Control>().GetGlobalRect();
+            Probe.Check(tiles.Select(tile => tile.Name.ToString()).SequenceEqual(expected) &&
+                        area.GetGlobalRect().Grow(1).Encloses(pages) &&
+                        tiles.All(tile => area.GetGlobalRect().Grow(1).Encloses(tile.GetGlobalRect().Grow(10)) &&
+                            !pages.Intersects(tile.GetGlobalRect().Grow(10)) &&
+                            Math.Abs(tile.Size.X / tile.Size.Y - 5f / 7f) < .02f),
+                $"all {count} cards fit the page at the authored aspect ratio, with room for focus and pagination");
+        }
+
+        CheckPage(0, 6);
+        var firstTile = (Button)grid.FindChild("AlbumCard_" + cards[0].Id, false, false)!;
+        var secondTile = (Button)grid.FindChild("AlbumCard_" + cards[1].Id, false, false)!;
+        firstTile.GrabFocus();
+        SendControllerAction(MegaInput.right);
+        await Probe.Until(tree, secondTile.HasFocus, "directional navigation stays in the card row beside the search field");
+        var splitWidth = area.Size.X;
+        var splitHeight = area.Size.Y;
+        expand.EmitSignal(BaseButton.SignalName.Pressed);
+        await Probe.Until(tree, () => area.Size.X > splitWidth * 1.7f && area.Size.Y > splitHeight + 28 &&
+            !details.IsVisibleInTree(), "full-screen browsing widens and extends the catalogue lower");
+        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        CheckPage(0, 12);
+        Probe.Check(grid.Columns == 6 && grid.GetChild<Control>(6).Position.Y > grid.GetChild<Control>(0).Position.Y,
+            "the full-screen catalogue lays out 12 cards in two rows of six");
+        await Capture(tree, "catalogue-fullscreen");
+        Press(album, "AlbumCard_" + cards[8].Id);
+        await Probe.Until(tree, () => details.IsVisibleInTree() && area.Size.X < splitWidth * 1.1f,
+            "choosing a full-screen card returns to its details");
+        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        CheckPage(6, 6);
+        Probe.Check(((Label)album.FindChild("AlbumCharacterTitle", true, false)!).Text == cards[8].Title,
+            "returning from the second full-screen row opens the split page with the chosen role");
+        previous.EmitSignal(BaseButton.SignalName.Pressed);
+        expand.EmitSignal(BaseButton.SignalName.Pressed);
+        await Probe.Until(tree, () => !details.IsVisibleInTree(), "reopen full-screen browsing");
+        SendControllerAction(MegaInput.cancel);
+        await Probe.Until(tree, () => details.IsVisibleInTree() && album.IsOpen,
+            "controller cancel first returns to the split view");
+        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
         next.GrabFocus();
         SendControllerAction(MegaInput.select);
-        await Probe.Until(tree, () => previous.IsVisibleInTree() && !previous.Disabled && next.Disabled,
-            "the controller reaches page two");
+        await Probe.Until(tree, () => !previous.Disabled && !next.Disabled, "the controller reaches the middle page");
+        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        CheckPage(6, 6);
+        var nextPagePosition = next.GlobalPosition;
+        next.GrabFocus();
+        SendControllerAction(MegaInput.select);
+        await Probe.Until(tree, () => next.Disabled, "the controller reaches the last page");
+        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        CheckPage(12, 3);
+        Probe.Check(next.GlobalPosition.IsEqualApprox(nextPagePosition),
+            "pagination stays in place when the last page has fewer rows");
         Probe.Check(album.GetViewport().GuiGetFocusOwner()?.Name == "AlbumCard_" + cards[12].Id,
-            "the focus moves from the disabled Next button to the first result on page two");
+            "the focus moves from the disabled Next button to the first result on the last page");
 
         void SetQuery(string value)
         {
@@ -441,7 +557,7 @@ internal static class AlbumChecks
         SetQuery(lastRole.Title);
         await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
         var match = (Button)album.FindChild("AlbumCard_" + lastRole.Id, true, false)!;
-        Probe.Check(status?.Text == "1 / 15" && !next.IsVisibleInTree() && scroll.ScrollVertical == 0,
+        Probe.Check(status?.Text == "1 / 15" && !next.IsVisibleInTree(),
             "search resets pagination and reports matching and total entries");
         using (var enter = new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = true })
             Input.ParseInputEvent(enter);
@@ -463,7 +579,7 @@ internal static class AlbumChecks
         search.GrabFocus();
         SetQuery("");
         Probe.Check(search.HasFocus() && next.IsVisibleInTree() && !next.Disabled &&
-                    album.FindChild("AlbumCard_" + cards[0].Id, true, false) != null && scroll.ScrollVertical == 0,
+                    album.FindChild("AlbumCard_" + cards[0].Id, true, false) != null,
             "clearing search returns to the first page without losing keyboard focus");
 
         var title = (Label)album.FindChild("AlbumCharacterTitle", true, false)!;
@@ -498,18 +614,16 @@ internal static class AlbumChecks
         var topTile = (Button)album.FindChild("AlbumCard_" + cards[0].Id, true, false)!;
         await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
         topTile.GrabFocus();
-        var lowerTile = (Button)album.FindChild("AlbumCard_" + cards[6].Id, true, false)!;
+        var lowerTile = (Button)album.FindChild("AlbumCard_" + cards[3].Id, true, false)!;
         SendControllerAction(MegaInput.down);
-        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
-        SendControllerAction(MegaInput.down);
-        await Probe.Until(tree, () => lowerTile.HasFocus() && scroll.ScrollVertical > 0 &&
-            lowerTile.GetGlobalRect().End.Y <= scroll.GetGlobalRect().End.Y + 1,
-            "controller navigation scrolls the newly focused row fully into view");
+        await Probe.Until(tree, () => lowerTile.HasFocus() &&
+            area.GetGlobalRect().Grow(1).Encloses(lowerTile.GetGlobalRect()),
+            "controller navigation reaches the lower row without moving the page");
         album.Close();
-        await Probe.Until(tree, () => !album.Visible, "closing the scrolled catalogue finishes");
+        await Probe.Until(tree, () => !album.Visible, "closing the catalogue finishes");
         album.EntryButton.EmitSignal(BaseButton.SignalName.Pressed);
         await Probe.Until(tree, () => columns.Scale.X >= .999f, "the catalogue finishes reopening");
-        Probe.Check(scroll.ScrollVertical == 0, "reopening the catalogue starts at the top");
+        CheckPage(0, 6);
 
         Probe.Check(!RuntimeCards.HasHotModels && cards.All(card => card.Character == null),
             "long-list navigation and import cancellation leave the SDK roles unloaded");

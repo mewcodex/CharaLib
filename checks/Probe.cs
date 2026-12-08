@@ -15,6 +15,7 @@ using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Encounters;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Cards;
+using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
@@ -106,8 +107,10 @@ public static class Probe
                 }
                 else
                 {
-                    var continuation = AccessTools.DeclaredMethod(typeof(NMainMenu), "OnContinueButtonPressedAsync");
-                    await (Task)continuation.Invoke(__instance, null)!;
+                    var continueButton = __instance.GetNode<NMainMenuTextButton>("MainMenuTextButtons/ContinueButton");
+                    continueButton.EmitSignal(NClickableControl.SignalName.Released, continueButton);
+                    await Until(tree, () => RunManager.Instance.IsInProgress, "Continue activates the saved character");
+                    entry = RuntimeCards.Album.Single(entry => entry.Id == card.Id);
                 }
                 var restored = entry.Character!;
                 Check(save.Players[0].CharacterId == restored.Id, "save resolved the imported character from the trusted PNG");
@@ -187,12 +190,17 @@ public static class Probe
             }
             trust.PrimaryButton.EmitSignal(BaseButton.SignalName.Pressed);
             await Until(tree, () => __instance.GetNodeOrNull<CharaDialog>("CharacterCardResult")?.Visible == true,
-                "role activation reports a result");
+                "collecting the role reports a result");
             var message = __instance.GetNode<CharaDialog>("CharacterCardResult");
-            var character = RuntimeCards.ImportedCharacters.SingleOrDefault() ??
-                throw new InvalidOperationException(string.Join(" ", message.Content.GetChildren().OfType<Label>().Select(label => label.Text)));
+            Check(RuntimeCards.Album.Single(entry => entry.Id == card.Id).Character == null && !RuntimeCards.HasHotModels,
+                "accepting the trust dialog saves the card and leaves its models unloaded");
             await CaptureDialog(tree, message, screenshot, "imported");
             message.Dismiss();
+            ((Button)album.FindChild("SelectAlbumCharacter", true, false)!).EmitSignal(BaseButton.SignalName.Pressed);
+            var character = RuntimeCards.ImportedCharacters.Single();
+            await Until(tree, () => !album.Visible, "choosing the PNG activates it and closes the album");
+            album.Open();
+            await Until(tree, () => moving.Scale.X >= .999f, "the album reopens on the selected role");
             Check(ReferenceEquals(character, RuntimeCards.Import(card)), "repeat import is idempotent");
             var characterCount = ModelDb.AllCharacters.Count(model => model.Id == character.Id);
             Check(characterCount == 1, $"exactly one registered character (found {characterCount})");

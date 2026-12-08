@@ -13,7 +13,7 @@ param(
     [switch]$Restore,
     [switch]$Render,
     [switch]$AllCards,
-    [ValidateSet('Png','Sdk','SdkPool','Catalogue','Preview','Recovery','Unsupported','Archive','ArchiveDependency','ArchiveDependencyRejected','Update','External','Settings')]
+    [ValidateSet('Png','Sdk','SdkPool','Catalogue','Preview','PreviewIsolation','Recovery','Unsupported','Archive','ArchiveDependency','ArchiveDependencyRejected','Update','External','Settings','Multiplayer')]
     [string]$Mode = 'Png',
     [switch]$SmallWindow,
     [ValidateRange(30, 300)]
@@ -27,12 +27,21 @@ param(
     [switch]$LegacyArchiveForContinue,
     [ValidateSet('Queue','Deferred','Applied','Preflight','Failed','Recovered','Interrupted','Manage')]
     [string]$UpdateCheck,
-    [string]$UpdateFixture
+    [string]$UpdateFixture,
+    [ValidateSet('Arm','Clean','Host','Client')]
+    [string]$MultiplayerCheck,
+    [uint16]$MultiplayerPort = 38219,
+    [string]$MultiplayerExtraCard,
+    [switch]$MultiplayerMissing,
+    [string[]]$PreviewCards
 )
 
 $ErrorActionPreference = 'Stop'
 if ($Mode -eq 'Preview' -and (!$Render -or $Restore)) {
     throw 'Preview requires -Render and a fresh session.'
+}
+if ($Mode -eq 'PreviewIsolation' -and ($PreviewCards.Count -lt 2 -or $Restore)) {
+    throw 'PreviewIsolation requires two or more prepared PNG cards and a fresh session.'
 }
 if ($Mode -eq 'Recovery' -and $Restore) { throw 'Recovery requires a fresh session.' }
 if ($RepairForContinue -and ($Mode -ne 'Png' -or $Sample -ne 'Aeonglass' -or $ArchiveForContinue)) {
@@ -44,6 +53,9 @@ if ($LegacyArchiveForContinue -and (!$ArchiveForContinue -or !$Restore -or $Mode
 if ($Mode -eq 'Update' -and (!$UpdateCheck -or !$UpdateFixture -or
     !(Test-Path -LiteralPath $UpdateFixture -PathType Container) -or ($Restore -eq ($UpdateCheck -eq 'Queue')))) {
     throw 'Update requires -UpdateFixture and -UpdateCheck. Use -Restore after Queue.'
+}
+if ($Mode -eq 'Multiplayer' -and (!$MultiplayerCheck -or ($Restore.IsPresent -ne ($MultiplayerCheck -eq 'Clean')))) {
+    throw 'Use a fresh session for Arm, Host or Client. Use the Arm session with -Restore for Clean.'
 }
 if ($FourByThree -and (!$Render -or $Mode -notin 'Png','Preview','Update','Settings','Catalogue')) {
     throw 'FourByThree requires -Render and Png, Preview, Update, Settings, or Catalogue mode.'
@@ -59,12 +71,15 @@ if (Get-CimInstance Win32_Process -Filter "Name='SlayTheSpire2.exe'" | Where-Obj
     throw 'The dedicated test game is already running.'
 }
 $profile = if ($Mode -eq 'Png') { "CharacterCard-$Sample-$Session" } else { "CharaLib-$Mode-$Session" }
-$phase = if ($Mode -eq 'Update') { $UpdateCheck.ToLowerInvariant() } elseif ($Restore) { 'restore' } else { 'import' }
+$phase = if ($Mode -eq 'Update') { $UpdateCheck.ToLowerInvariant() } elseif ($Mode -eq 'Multiplayer') {
+    $MultiplayerCheck.ToLowerInvariant()
+} elseif ($Restore) { 'restore' } else { 'import' }
 $albumCheck = switch ($Mode) {
     Sdk { if ($Restore) { 'resume' } else { 'sdk' } }
     SdkPool { 'sdk-pool' }
     Catalogue { 'catalogue' }
     Preview { 'preview' }
+    PreviewIsolation { 'preview-isolation' }
     Unsupported { 'unsupported' }
     Archive { 'archive' }
     ArchiveDependency { 'archive-dependency' }
@@ -72,8 +87,9 @@ $albumCheck = switch ($Mode) {
     Update { "update-$($UpdateCheck.ToLowerInvariant())" }
     External { 'external' }
     Settings { 'settings' }
+    Multiplayer { "multiplayer-$phase" }
 }
-$size = if ($FourByThree) { @{X=1280;Y=960} } elseif ($Mode -eq 'Preview' -and !$SmallWindow) {
+$size = if ($FourByThree) { @{X=1280;Y=960} } elseif ($Mode -in 'Preview','Catalogue' -and !$SmallWindow) {
     @{X=1920;Y=1080}
 } else { @{X=1280;Y=720} }
 $settings = Join-Path $env:APPDATA "$profile/default/1/settings.save"
@@ -125,7 +141,7 @@ if ($packs | Where-Object { $_ -notin $allowed }) { throw 'Unexpected normal mod
 $log = [IO.Path]::GetFullPath("$Runtime/logs/$profile-$phase.log")
 $role = if ($SampleFile) { (Resolve-Path -LiteralPath $SampleFile).Path } else { [IO.Path]::GetFullPath("$project/dist/cards/$Sample.png") }
 $capture = "$Runtime/logs/$profile"
-if ($Mode -in 'Preview','Settings','Catalogue') {
+if ($Mode -in 'Preview','PreviewIsolation','Settings','Catalogue') {
     New-Item -ItemType Directory -Force -Path $capture | Out-Null
 }
 $arguments = @('--force-steam','off','--log-file',"`"$log`"")
@@ -145,13 +161,18 @@ $process = Start-Process -FilePath $exe -WorkingDirectory $Runtime -ArgumentList
             ($Mode -eq 'Update' -and $UpdateCheck -eq 'Manage'))) { "$log.png" } else { $null }
         CHARACTER_CARD_TEST_ALBUM = [string][int]$AllCards.IsPresent
         CHARALIB_ALBUM_CHECK = $albumCheck
-        CHARALIB_CAPTURE_DIR = if ($Mode -in 'Preview','Settings','Catalogue' -and $Render) { $capture } else { $null }
+        CHARALIB_CAPTURE_DIR = if ($Mode -in 'Preview','PreviewIsolation','Settings','Catalogue' -and $Render) { $capture } else { $null }
         CHARALIB_RECOVERY_CARD = if ($Mode -eq 'Recovery') { $role } else { $null }
         CHARALIB_WITHOUT_BASELIB = [string][int]$WithoutBaseLib.IsPresent
         CHARALIB_ARCHIVED_RUN = [string][int]$ArchiveForContinue.IsPresent
         CHARALIB_REPAIR_RUN = [string][int]$RepairForContinue.IsPresent
         CHARALIB_LEGACY_ARCHIVE_CHOICE = [string][int]$LegacyArchiveForContinue.IsPresent
         CHARALIB_UPDATE_FIXTURE = if ($Mode -eq 'Update') { (Resolve-Path -LiteralPath $UpdateFixture).Path } else { $null }
+        CHARALIB_MULTIPLAYER_CARD = if ($Mode -eq 'Multiplayer') { $role } else { $null }
+        CHARALIB_MULTIPLAYER_PORT = [string]$MultiplayerPort
+        CHARALIB_MULTIPLAYER_EXTRA = if ($MultiplayerExtraCard) { (Resolve-Path -LiteralPath $MultiplayerExtraCard).Path } else { $null }
+        CHARALIB_MULTIPLAYER_MISSING = [string][int]$MultiplayerMissing.IsPresent
+        CHARALIB_PREVIEW_PROBES = if ($Mode -eq 'PreviewIsolation') { ($PreviewCards | Resolve-Path | Select-Object -ExpandProperty Path) -join '|' } else { $null }
         CHARALIB_SNAPSHOT_4_3 = [string][int]$FourByThree.IsPresent
     }
 try {

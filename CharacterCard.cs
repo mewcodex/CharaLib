@@ -9,6 +9,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Godot;
 using MegaCrit.Sts2.Core.Debug;
+using MegaCrit.Sts2.Core.Helpers;
+using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Saves;
 
@@ -26,6 +28,9 @@ internal sealed partial record CharacterCard(
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     internal string Id => Manifest.id!;
     internal string DisplayName => Manifest.name ?? Id;
+    internal CharacterPreview? Preview { get; init; }
+    internal ModelId DeclaredCharacterId => new(ModelId.SlugifyCategory(nameof(CharacterModel)),
+        StringHelper.Slugify(Metadata.CharacterType.Split(['.', '+'])[^1]));
 
     [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9_.-]{0,79}\z", RegexOptions.CultureInvariant)]
     private static partial Regex ModIdPattern();
@@ -57,9 +62,9 @@ internal sealed partial record CharacterCard(
         var (offset, length) = ReadPng(source, checkPayloadChecksum: true);
         CheckZipDirectory(png.AsSpan(offset, length));
         using var zip = new ZipArchive(new MemoryStream(png, offset, length, writable: false), ZipArchiveMode.Read);
-        if (zip.Entries.Count is < 3 or > 4 ||
+        if (zip.Entries.Count is < 3 or > 5 ||
             zip.Entries.Select(e => e.FullName).Distinct(StringComparer.Ordinal).Count() != zip.Entries.Count ||
-            zip.Entries.Any(e => e.FullName is not ("card.json" or "mod.json" or "mod.dll" or "assets.pck")) ||
+            zip.Entries.Any(e => e.FullName is not ("card.json" or "mod.json" or "mod.dll" or "assets.pck" or "preview.json")) ||
             zip.Entries.Any(e => e.Length is <= 0 or > MaxSize) ||
             zip.Entries.Sum(e => e.Length) > MaxSize)
             throw new InvalidDataException("角色卡的文件清单无效。");
@@ -120,8 +125,11 @@ internal sealed partial record CharacterCard(
                 throw new InvalidDataException(CharaStyle.Local("无法解码角色卡封面。请联系作者重新导出 PNG。",
                     "The character card cover cannot be decoded. Ask the author to export the PNG again."));
         }
+        var preview = zip.GetEntry("preview.json") is { Length: <= CharacterPreviewJson.SizeLimit }
+            ? CharacterPreviewJson.Read(ReadEntry(zip, "preview.json", CharacterPreviewJson.SizeLimit))
+            : null;
         return new CharacterCard(metadata, manifest, manifestData, dll, pck, png,
-            Convert.ToHexString(SHA256.HashData(png)).ToLowerInvariant(), filename);
+            Convert.ToHexString(SHA256.HashData(png)).ToLowerInvariant(), filename) { Preview = preview };
     }
 
     // The cover and album description can change without changing the character.
@@ -285,7 +293,7 @@ internal sealed partial record CharacterCard(
             var records = BinaryPrimitives.ReadUInt16LittleEndian(zip[(end + 10)..]);
             var directoryLength = BinaryPrimitives.ReadUInt32LittleEndian(zip[(end + 12)..]);
             var directoryStart = BinaryPrimitives.ReadUInt32LittleEndian(zip[(end + 16)..]);
-            if (records is < 3 or > 4 || BinaryPrimitives.ReadUInt32LittleEndian(zip[(end + 4)..]) != 0 ||
+            if (records is < 3 or > 5 || BinaryPrimitives.ReadUInt32LittleEndian(zip[(end + 4)..]) != 0 ||
                 BinaryPrimitives.ReadUInt16LittleEndian(zip[(end + 8)..]) != records ||
                 (ulong)directoryStart + directoryLength != (ulong)end)
                 break;
