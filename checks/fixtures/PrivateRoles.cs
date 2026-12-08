@@ -7,6 +7,7 @@ using MegaCrit.Sts2.Core.Localization;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.CardPools;
+using MegaCrit.Sts2.Core.Models.Cards;
 using MegaCrit.Sts2.Core.Models.Characters;
 using MegaCrit.Sts2.Core.Models.PotionPools;
 using MegaCrit.Sts2.Core.Models.RelicPools;
@@ -33,6 +34,17 @@ public static class Fixture
             Description = "Private pool B",
             OnLoaded = character => AddNames(character, "Jade")
         });
+#if CHARALIB_CATALOGUE_FIXTURE
+        Type[] roles =
+        [
+            typeof(CatalogueRole01), typeof(CatalogueRole02), typeof(CatalogueRole03), typeof(CatalogueRole04),
+            typeof(CatalogueRole05), typeof(CatalogueRole06), typeof(CatalogueRole07), typeof(CatalogueRole08),
+            typeof(CatalogueRole09), typeof(CatalogueRole10), typeof(CatalogueRole11), typeof(CatalogueRole12),
+            typeof(CatalogueRole13)
+        ];
+        for (var i = 0; i < roles.Length; i++)
+            CharaLibApi.Register(new CharacterRegistration(roles[i], [], $"Catalogue role {i + 1:00}"));
+#endif
         try
         {
             ModHelper.AddModelToPool<ColorlessCardPool, AmberSkill>();
@@ -83,6 +95,23 @@ public abstract class PrivateRole<TPool, TCard> : PlaceholderCharacterModel
 
 public sealed class PrivateAmber : PrivateRole<AmberPool, AmberSkill>;
 public sealed class PrivateJade : PrivateRole<JadePool, JadeSkill>;
+
+#if CHARALIB_CATALOGUE_FIXTURE
+public abstract class CatalogueRole : PrivateRole<IroncladCardPool, StrikeIronclad>;
+public sealed class CatalogueRole01 : CatalogueRole;
+public sealed class CatalogueRole02 : CatalogueRole;
+public sealed class CatalogueRole03 : CatalogueRole;
+public sealed class CatalogueRole04 : CatalogueRole;
+public sealed class CatalogueRole05 : CatalogueRole;
+public sealed class CatalogueRole06 : CatalogueRole;
+public sealed class CatalogueRole07 : CatalogueRole;
+public sealed class CatalogueRole08 : CatalogueRole;
+public sealed class CatalogueRole09 : CatalogueRole;
+public sealed class CatalogueRole10 : CatalogueRole;
+public sealed class CatalogueRole11 : CatalogueRole;
+public sealed class CatalogueRole12 : CatalogueRole;
+public sealed class CatalogueRole13 : CatalogueRole;
+#endif
 
 public abstract class PrivatePool<TCard> : CardPoolModel where TCard : CardModel
 {

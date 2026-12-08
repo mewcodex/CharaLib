@@ -11,7 +11,7 @@ param(
     [switch]$Restore,
     [switch]$Render,
     [switch]$AllCards,
-    [ValidateSet('Png','Sdk','Preview','Recovery','Unsupported','Archive','ArchiveDependency','Update','External','Settings')]
+    [ValidateSet('Png','Sdk','Catalogue','Preview','Recovery','Unsupported','Archive','ArchiveDependency','Update','External','Settings')]
     [string]$Mode = 'Png',
     [switch]$SmallWindow,
     [ValidateRange(30, 300)]
@@ -43,8 +43,8 @@ if ($Mode -eq 'Update' -and (!$UpdateCheck -or !$UpdateFixture -or
     !(Test-Path -LiteralPath $UpdateFixture -PathType Container) -or ($Restore -eq ($UpdateCheck -eq 'Queue')))) {
     throw 'Update requires -UpdateFixture and -UpdateCheck. Use -Restore after Queue.'
 }
-if ($FourByThree -and (!$Render -or $Mode -notin 'Png','Preview','Update','Settings')) {
-    throw 'FourByThree requires -Render and Png, Preview, Update, or Settings mode.'
+if ($FourByThree -and (!$Render -or $Mode -notin 'Png','Preview','Update','Settings','Catalogue')) {
+    throw 'FourByThree requires -Render and Png, Preview, Update, Settings, or Catalogue mode.'
 }
 $project = Split-Path $PSScriptRoot
 $libraryDll = if ($ArtifactsPath) { "$ArtifactsPath/bin/CharaLib/release/CharaLib.dll" } else { "$project/bin/Release/net9.0/CharaLib.dll" }
@@ -60,6 +60,7 @@ $profile = if ($Mode -eq 'Png') { "CharacterCard-$Sample-$Session" } else { "Cha
 $phase = if ($Mode -eq 'Update') { $UpdateCheck.ToLowerInvariant() } elseif ($Restore) { 'restore' } else { 'import' }
 $albumCheck = switch ($Mode) {
     Sdk { if ($Restore) { 'resume' } else { 'sdk' } }
+    Catalogue { 'catalogue' }
     Preview { 'preview' }
     Unsupported { 'unsupported' }
     Archive { 'archive' }
@@ -97,7 +98,7 @@ Copy-Item -LiteralPath "$project/CharaLib.json",$libraryDll -Destination "$Runti
 Copy-Item -LiteralPath "$PSScriptRoot/CharacterCardProbe.json",$probeDll -Destination "$Runtime/mods/CharacterCardProbe"
 $packs = Get-ChildItem -LiteralPath "$Runtime/mods" -Directory | Select-Object -ExpandProperty Name
 if ($WithoutBaseLib -and 'BaseLib' -in $packs) { throw 'This check requires a runtime without BaseLib.' }
-if ($Mode -eq 'Sdk') {
+if ($Mode -in 'Sdk','Catalogue') {
     New-Item -ItemType Directory -Force -Path "$Runtime/mods/SdkFixture" | Out-Null
     $sdkDll = if ($ArtifactsPath) { "$ArtifactsPath/bin/SdkFixture/release/SdkFixture.dll" } else { "$PSScriptRoot/fixtures/bin/Release/net9.0/SdkFixture.dll" }
     Copy-Item -LiteralPath "$PSScriptRoot/fixtures/SdkFixture.json",$sdkDll -Destination "$Runtime/mods/SdkFixture"
@@ -109,7 +110,7 @@ if ($Mode -eq 'Settings') {
     Copy-Item -LiteralPath "$settingsFixture/SettingsFixture.json",$fixtureDll -Destination $fixtureDir.FullName
 }
 $allowed = @('BaseLib','CharaLib','CharacterCardProbe')
-if ($Mode -eq 'Sdk') { $allowed += 'SdkFixture' }
+if ($Mode -in 'Sdk','Catalogue') { $allowed += 'SdkFixture' }
 if ($Mode -eq 'Preview') { $allowed += 'AeonglassMod','Chimera','AutoAnthony','defUltimate' }
 if ($Mode -eq 'External') { $allowed += 'Mathematician' }
 if ($Mode -eq 'Settings') { $allowed += @('Mathematician','SettingsFixture') }
@@ -120,7 +121,7 @@ if ($packs | Where-Object { $_ -notin $allowed }) { throw 'Unexpected normal mod
 $log = [IO.Path]::GetFullPath("$Runtime/logs/$profile-$phase.log")
 $role = if ($SampleFile) { (Resolve-Path -LiteralPath $SampleFile).Path } else { [IO.Path]::GetFullPath("$project/dist/cards/$Sample.png") }
 $capture = "$Runtime/logs/$profile"
-if ($Mode -in 'Preview','Settings') {
+if ($Mode -in 'Preview','Settings','Catalogue') {
     New-Item -ItemType Directory -Force -Path $capture | Out-Null
 }
 $arguments = @('--force-steam','off','--log-file',"`"$log`"")
@@ -138,7 +139,7 @@ $process = Start-Process -FilePath $exe -WorkingDirectory $Runtime -ArgumentList
             ($Mode -eq 'Update' -and $UpdateCheck -eq 'Manage'))) { "$log.png" } else { $null }
         CHARACTER_CARD_TEST_ALBUM = [string][int]$AllCards.IsPresent
         CHARALIB_ALBUM_CHECK = $albumCheck
-        CHARALIB_CAPTURE_DIR = if ($Mode -in 'Preview','Settings') { $capture } else { $null }
+        CHARALIB_CAPTURE_DIR = if ($Mode -in 'Preview','Settings','Catalogue' -and $Render) { $capture } else { $null }
         CHARALIB_RECOVERY_CARD = if ($Mode -eq 'Recovery') { $role } else { $null }
         CHARALIB_WITHOUT_BASELIB = [string][int]$WithoutBaseLib.IsPresent
         CHARALIB_ARCHIVED_RUN = [string][int]$ArchiveForContinue.IsPresent

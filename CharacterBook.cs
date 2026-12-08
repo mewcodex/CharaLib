@@ -129,9 +129,11 @@ internal sealed class CharacterBook : ColorRect
     private readonly Control _panelMotion;
     private readonly HBoxContainer _columns;
     private readonly Button _import;
+    private readonly Button _headerImport;
     private readonly GridContainer _cards;
     private readonly ScrollContainer _coverScroll;
     private readonly ScrollContainer _detailsScroll;
+    private readonly HBoxContainer _browseBar;
     private readonly LineEdit _roleSearch;
     private readonly HBoxContainer _pages;
     private readonly Button _previousPage;
@@ -298,27 +300,29 @@ internal sealed class CharacterBook : ColorRect
         title.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         header.AddChild(title);
         _status = Text("", SmallSize, Muted);
+        _status.Name = "AlbumResultCount";
         header.AddChild(_status);
+        _headerImport = Button(Local("＋ 导入 PNG", "+ Import PNG"), "ImportFromAlbumToolbar");
+        _headerImport.TooltipText = Local("拖入原始 PNG，或点击选择文件", "Drop the original PNG here or click to browse");
+        _headerImport.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        _headerImport.Pressed += OpenImportPicker;
         _import = Button(Local("+\n导入角色卡\n拖入或选择 PNG", "+\nImport card\nChoose PNG"), "ImportFromAlbum");
         _import.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
-        _import.TooltipText = Local("拖入原始 PNG，或点击选择文件", "Drop the original PNG here or click to browse");
+        _import.TooltipText = _headerImport.TooltipText;
         _import.AddThemeStyleboxOverride("normal", Plate(Field, Border, ControlRadius, 4, 8));
         _import.AddThemeColorOverride("font_color", Gold);
-        _import.Pressed += () =>
-        {
-            if (NGame.Instance?.MainMenu is { } menu) MainMenu.OpenPicker(menu);
-        };
+        _import.Pressed += OpenImportPicker;
+        _browseBar = new HBoxContainer { Visible = false };
+        _browseBar.AddThemeConstantOverride("separation", 10);
+        left.AddChild(_browseBar);
         _roleSearch = new LineEdit
         {
             Name = "SearchAlbumRoles", PlaceholderText = Local("搜索角色与模组", "Search characters and mods"),
-            CustomMinimumSize = new Vector2(0, ControlHeight), ClearButtonEnabled = true, Visible = false
+            CustomMinimumSize = new Vector2(0, ControlHeight), ClearButtonEnabled = true,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
-        left.AddChild(_roleSearch);
-        _roleSearch.TextChanged += _ =>
-        {
-            _page = 0;
-            Refresh();
-        };
+        _browseBar.AddChild(_roleSearch);
+        _browseBar.AddChild(_headerImport);
         _coverScroll = new ScrollContainer
         {
             Name = "AlbumCards",
@@ -327,6 +331,13 @@ internal sealed class CharacterBook : ColorRect
             VerticalScrollMode = ScrollContainer.ScrollMode.Auto,
             FollowFocus = true
         };
+        _roleSearch.TextChanged += _ =>
+        {
+            _page = 0;
+            Refresh();
+            _coverScroll.ScrollVertical = 0;
+        };
+        _roleSearch.TextSubmitted += _ => { if (_current != null) FocusCurrentTile(); };
         left.AddChild(_coverScroll);
         _cards = new GridContainer { Columns = 3, SizeFlagsHorizontal = SizeFlags.ExpandFill };
         _cards.AddThemeConstantOverride("h_separation", 24);
@@ -535,8 +546,13 @@ internal sealed class CharacterBook : ColorRect
 
     private void FocusCurrentTile()
     {
-        var focused = _current == null ? _import : _tiles.GetValueOrDefault(_current.Id) ?? _import;
-        CharaStyle.Focus(focused);
+        var tile = _current == null ? null : _tiles.GetValueOrDefault(_current.Id);
+        CharaStyle.Focus(tile ?? (_browseBar.Visible ? _headerImport : _import));
+    }
+
+    private static void OpenImportPicker()
+    {
+        if (NGame.Instance?.MainMenu is { } menu) MainMenu.OpenPicker(menu);
     }
 
     internal bool ContainsFocus(Control? focused) =>
@@ -769,15 +785,19 @@ internal sealed class CharacterBook : ColorRect
         if (revealCurrent && Array.FindIndex(matches, card => card.Id == _current?.Id) is >= 0 and var index)
             _page = index / CardsPerPage;
         _page = Math.Clamp(_page, 0, pages - 1);
-        _roleSearch.Visible = visible.Length > 6 || query.Length != 0;
+        _browseBar.Visible = visible.Length >= 3 || query.Length != 0;
         _pages.Visible = pages > 1;
         _pageLabel.Text = $"{_page + 1} / {pages}";
         _previousPage.Disabled = _page == 0;
         _nextPage.Disabled = _page == pages - 1;
         var cards = matches.Skip(_page * CardsPerPage).Take(CardsPerPage).ToArray();
-        _current = cards.FirstOrDefault(card => card.Id == _current?.Id) ?? cards.FirstOrDefault();
-        var count = catalogue.Count(card => !RuntimeCards.IsHidden(card));
-        _status.Text = Local($"{count} 张角色卡", count == 1 ? "1 card" : $"{count} cards");
+        var next = cards.FirstOrDefault(card => card.Id == _current?.Id) ?? cards.FirstOrDefault();
+        if (next?.Id != _current?.Id) _detailsScroll.ScrollVertical = 0;
+        _current = next;
+        _status.Text = query.Length == 0
+            ? Local($"{visible.Length} 张角色卡", visible.Length == 1 ? "1 card" : $"{visible.Length} cards")
+            : $"{matches.Length} / {visible.Length}";
+        _status.TooltipText = query.Length == 0 ? "" : Local("匹配角色数 / 当前卡册总数", "Matching roles / all visible roles");
         _showHidden.Visible = catalogue.Any(RuntimeCards.IsHidden);
         _emptyHint.Visible = cards.Length == 0;
         _emptyHint.Text = query.Length == 0
@@ -836,8 +856,10 @@ internal sealed class CharacterBook : ColorRect
         _cards.Columns = cards.Length == 0 ? 1 : 3;
         _import.CustomMinimumSize = new Vector2(112, cards.Length == 0 ? 176 : 298);
         _import.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _import.Visible = !_browseBar.Visible;
         _cards.AddChild(_import);
-        var emptySlots = (3 - _cards.GetChildCount() % 3) % 3;
+        var visibleSlots = cards.Length + (_import.Visible ? 1 : 0);
+        var emptySlots = (3 - visibleSlots % 3) % 3;
         for (var i = 0; i < emptySlots && cards.Length > 0; i++)
         {
             var placeholder = new Panel { CustomMinimumSize = new Vector2(112, 298),

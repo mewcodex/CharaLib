@@ -164,6 +164,12 @@ internal static class AlbumChecks
         }
 
         await Open();
+        if (mode == "catalogue")
+        {
+            await CheckLongCatalogue(menu, album);
+            Log.Info("CHARALIB_ALBUM PASS catalogue");
+            return;
+        }
         if (mode is "external" or "settings")
         {
             var external = RuntimeCards.Album.Single(card => card.Id.StartsWith("mod_", StringComparison.Ordinal));
@@ -278,6 +284,69 @@ internal static class AlbumChecks
         Probe.Check(reward.Card.Id == JadeCard && SaveManager.Instance.LoadRunSave().SaveData?.Players.Single().CharacterId == Jade,
             "native run and reward generation use the selected private pool and save the character ID");
         Log.Info("CHARALIB_ALBUM PASS sdk");
+    }
+
+    private static async Task CheckLongCatalogue(NMainMenu menu, CharacterBook album)
+    {
+        var tree = menu.GetTree();
+        var cards = RuntimeCards.Album.ToArray();
+        Probe.Check(cards.Length == 15 && cards.All(card => card.Character == null) && !RuntimeCards.HasHotModels,
+            "the 15 registered role previews remain cold");
+        var scroll = (ScrollContainer)album.FindChild("AlbumCards", true, false)!;
+        var search = (LineEdit)album.FindChild("SearchAlbumRoles", true, false)!;
+        var next = (Button)album.FindChild("NextAlbumPage", true, false)!;
+        var previous = (Button)album.FindChild("PreviousAlbumPage", true, false)!;
+        var import = (Button)(album.FindChild("ImportFromAlbumToolbar", true, false) ??
+            album.FindChild("ImportFromAlbum", true, false))!;
+        var status = (Label?)album.FindChild("AlbumResultCount", true, false);
+        var picker = menu.GetNode<FileDialog>("CharacterCardFile");
+        var first = (Button)album.FindChild("AlbumCard_" + cards[0].Id, true, false)!;
+        var lastRole = cards[^1];
+        await Capture(tree, "catalogue");
+        Probe.Check(import.IsVisibleInTree() && !scroll.IsAncestorOf(import) && scroll.GetGlobalRect().HasPoint(first.GetGlobalRect().Position),
+            "import and the first role are both available above the fold without scrolling through the catalogue");
+        var columns = (HBoxContainer)album.FindChild("AlbumAnimatedColumns", true, false)!;
+        Probe.Check(Mathf.Abs(columns.GetChild<Control>(0).Size.X - columns.GetChild<Control>(1).Size.X) <= 70,
+            "the import and search row leaves balanced space for card details");
+
+        next.GrabFocus();
+        SendControllerAction(MegaInput.select);
+        await Probe.Until(tree, () => previous.IsVisibleInTree() && !previous.Disabled && next.Disabled,
+            "the controller reaches page two");
+        Probe.Check(album.GetViewport().GuiGetFocusOwner()?.Name == "AlbumCard_" + cards[12].Id,
+            "the focus moves from the disabled Next button to the first result on page two");
+
+        void SetQuery(string value)
+        {
+            search.Text = value;
+            search.EmitSignal(LineEdit.SignalName.TextChanged, value);
+        }
+        search.GrabFocus();
+        SetQuery(lastRole.Title);
+        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        var match = (Button)album.FindChild("AlbumCard_" + lastRole.Id, true, false)!;
+        Probe.Check(status?.Text == "1 / 15" && !next.IsVisibleInTree() && scroll.ScrollVertical == 0,
+            "search resets pagination and reports matching and total entries");
+        using (var enter = new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = true })
+            Input.ParseInputEvent(enter);
+        await Probe.Until(tree, match.HasFocus, "submitting search with Enter focuses the result");
+
+        search.GrabFocus();
+        SetQuery("no such character");
+        Probe.Check(status?.Text == "0 / 15" && import.IsVisibleInTree() && search.HasFocus(),
+            "no results keeps both the search field and import action available");
+        import.GrabFocus();
+        SendControllerAction(MegaInput.select);
+        await Probe.Until(tree, () => picker.Visible, "the controller can import directly from empty search results");
+        SendControllerAction(MegaInput.cancel);
+        await Probe.Until(tree, () => !picker.Visible, "controller cancel returns to the filtered album");
+        search.GrabFocus();
+        SetQuery("");
+        Probe.Check(search.HasFocus() && next.IsVisibleInTree() && !next.Disabled &&
+                    album.FindChild("AlbumCard_" + cards[0].Id, true, false) != null && scroll.ScrollVertical == 0,
+            "clearing search returns to the first page without losing keyboard focus");
+        Probe.Check(!RuntimeCards.HasHotModels && cards.All(card => card.Character == null),
+            "long-list navigation and import cancellation leave the SDK roles unloaded");
     }
 
     private static async Task CheckNativeSettings(NMainMenu menu, NCharacterSelectScreen screen,

@@ -5,6 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <GameDir Condition="'$(GameDir)' == ''">F:\SteamLibrary\steamapps\common\Slay the Spire 2</GameDir>
     <GameData>$(GameDir)\data_sts2_windows_x86_64</GameData>
+    <DefineConstants Condition="'$(CharaLibCatalogueFixture)' == 'true'">$(DefineConstants);CHARALIB_CATALOGUE_FIXTURE</DefineConstants>
     <BaseLibDll Condition="'$(BaseLibDll)' == ''">$(GameDir)\..\..\workshop\content\2868840\3737335127\BaseLib\BaseLib.dll</BaseLibDll>
   </PropertyGroup>
   <ItemGroup>
