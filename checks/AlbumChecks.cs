@@ -33,6 +33,11 @@ internal static class AlbumChecks
     internal static async Task Run(NMainMenu menu, string mode)
     {
         var tree = menu.GetTree();
+        if (mode.StartsWith("update-", StringComparison.Ordinal))
+        {
+            await UpdateChecks.Run(menu, mode);
+            return;
+        }
         if (mode == "unsupported")
         {
             Probe.Check(!Harmony.GetAllPatchedMethods().Any(method =>

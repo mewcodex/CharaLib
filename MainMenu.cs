@@ -118,7 +118,7 @@ internal static class MainMenu
         if (RuntimeCards.RestoreErrors.Count > 0)
         {
             Callable.From(() => CharaDialog.Message(menu, "CharacterCardRestore",
-                Local("部分角色卡未能恢复", "Some character cards couldn't be restored"),
+                Local("部分角色卡需要处理", "Some character cards need attention"),
                 string.Join("\n\n", RuntimeCards.RestoreErrors), new Vector2I(810, 460))).CallDeferred();
         }
     }

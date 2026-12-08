@@ -18,8 +18,10 @@ namespace CharaLib;
 internal static class RuntimeCards
 {
     private const int CoverEdgeLimit = 640;
+    private sealed record PendingUpdate(string Digest, string Filename, string Version);
     private sealed record InstalledCard(string Id, string Digest, bool Hidden = false, string? Filename = null,
-        string? ContentDigest = null, string? CharacterId = null, string? DisplayName = null);
+        string? ContentDigest = null, string? CharacterId = null, string? DisplayName = null,
+        string? Version = null, PendingUpdate? Update = null);
     internal sealed record AlbumCard(string Id, string? Digest, CharacterModel? Model,
         string Source, string? Version, string? Author, string? Description, Action<Control>? Settings,
         CharacterRegistration? Registration = null, string? DisplayName = null)
@@ -50,6 +52,7 @@ internal static class RuntimeCards
     private static readonly HashSet<string> SynchronousPreloads = new(StringComparer.Ordinal);
     private static readonly HashSet<ModelId> ArchivedCharactersInUse = [];
     private static readonly List<string> StartupErrors = [];
+    private static readonly List<string> UpdateErrors = [];
     private static readonly Dictionary<string, string> CardRestoreErrors = new(StringComparer.OrdinalIgnoreCase);
     private static readonly string[] ModelCaches =
     [
@@ -72,7 +75,7 @@ internal static class RuntimeCards
             !Loaded.Values.Any(card => card.Model == character))
             .Select(Describe).OrderBy(card => card.ModelId.Entry, StringComparer.Ordinal));
     internal static IEnumerable<Type> AddedTypes => NewTypes;
-    internal static IReadOnlyList<string> RestoreErrors => StartupErrors.Concat(CardRestoreErrors.Values).ToArray();
+    internal static IReadOnlyList<string> RestoreErrors => StartupErrors.Concat(UpdateErrors).Concat(CardRestoreErrors.Values).ToArray();
     internal static bool HasImports => Loaded.Count != 0;
     internal static bool HasHotModels => NewTypes.Count != 0;
     internal static bool IsLoadingRoleCard => _loadingRoleCard;
@@ -86,6 +89,7 @@ internal static class RuntimeCards
     private static string Index => Path.Combine(Root, "library.json");
     private static string PackPath(string digest) => Path.Combine(Root, digest, "character.png");
     private static string ActivationMarker(string digest) => Path.Combine(Root, digest, ".activation-pending");
+    private static string UpdateMarker(string digest) => Path.Combine(Root, digest, ".update-pending");
 
     internal static AlbumCard? CardFor(CharacterModel? character)
     {
@@ -108,8 +112,50 @@ internal static class RuntimeCards
     }
 
     private static AlbumCard DescribeArchive(InstalledCard item) =>
-        new(item.Id, item.Digest, null, item.Filename ?? item.Id + ".png", null, null, null, null,
+        new(item.Id, item.Digest, null, item.Filename ?? item.Id + ".png", item.Version, null, null, null,
             DisplayName: item.DisplayName);
+
+    internal static bool IsUpdate(CharacterCard card) => FindInstalled(card.Id) is { } existing &&
+        existing.Digest != card.Digest && existing.ContentDigest != card.GetContentDigest();
+
+    internal static string? QueuedVersion(AlbumCard card) => FindInstalled(card.Id)?.Update?.Version;
+
+    internal static void QueueUpdate(CharacterCard card)
+    {
+        if (RunManager.Instance.IsInProgress || NeedsRestart)
+            throw new InvalidOperationException(CharaStyle.Local("请返回主菜单后安排更新。若角色加载已经中断，请先重启游戏。",
+                "Queue updates from the main menu. If loading was interrupted, restart the game first."));
+        Restore();
+        using var lease = LockLibraryForWrite();
+        var installed = FindInstalled(card.Id) ?? throw new InvalidOperationException(CharaStyle.Local(
+            "找不到已收藏的角色。请重新导入角色卡。", "The existing character is missing. Import the card again."));
+        var current = installed.Version ?? ReadStoredCard(installed).Manifest.version!;
+        var incoming = card.Manifest.version!;
+        if (SemanticVersion.FromString(incoming).CompareTo(SemanticVersion.FromString(current)) <= 0 ||
+            (installed.Update is { } queued && queued.Digest != card.Digest &&
+                SemanticVersion.FromString(incoming).CompareTo(SemanticVersion.FromString(queued.Version)) < 0))
+            throw new InvalidOperationException(CharaStyle.Local($"需要高于当前版本 {current} 的角色包。若要换成比待更新版本更旧的包，请先取消已安排的更新。",
+                $"Use a package newer than installed version {current}. Cancel an existing update to replace it with an older one."));
+        StorePackage(card);
+        // The player has trusted this file again, so a previously interrupted candidate may be retried.
+        TryDelete(ActivationMarker(card.Digest));
+        TryDelete(UpdateMarker(card.Digest));
+        PersistLibrary(ReplaceEntry(installed, installed with
+        {
+            Version = current,
+            Update = new(card.Digest, card.Filename, incoming)
+        }));
+    }
+
+    internal static void CancelUpdate(AlbumCard card)
+    {
+        using var lease = LockLibraryForWrite();
+        if (FindInstalled(card.Id) is { Update: not null } installed)
+            PersistLibrary(ReplaceEntry(installed, installed with { Update = null }));
+    }
+
+    private static InstalledCard? FindInstalled(string id) =>
+        _library?.FirstOrDefault(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
 
     internal static bool IsHidden(AlbumCard card) =>
         card.CanArchive && _library?.Any(item => item.Digest == card.Digest && item.Hidden) == true;
@@ -223,10 +269,9 @@ internal static class RuntimeCards
         if (NeedsRestart)
             throw new InvalidOperationException("本次游戏的角色初始化已中断。请重启后再导入。");
         using var lease = LockLibraryForWrite();
-        var library = _library!;
         var contentDigest = card.GetContentDigest();
         var existing = Loaded.GetValueOrDefault(card.Id);
-        var installed = library.FirstOrDefault(item => item.Id.Equals(card.Id, StringComparison.OrdinalIgnoreCase));
+        var installed = FindInstalled(card.Id);
         if (installed != null && installed.Digest != card.Digest && installed.ContentDigest != contentDigest)
             throw new InvalidOperationException(CharaStyle.Local(
                 "已收藏该角色的另一份代码或资源。请使用原版角色包恢复存档。",
@@ -238,7 +283,8 @@ internal static class RuntimeCards
             if (installed == null || installed.Hidden || installed.Digest != card.Digest ||
                 installed.ContentDigest != contentDigest)
             {
-                PersistLibrary(ReplaceEntry(installed, DescribeInstalled(card, existing.Model!, contentDigest, hidden: false)));
+                PersistLibrary(ReplaceEntry(installed, DescribeInstalled(card, existing.Model!, contentDigest, hidden: false)
+                    with { Update = installed?.Update }));
                 Loaded[card.Id] = existing with { Digest = card.Digest, Source = card.Filename,
                     Description = card.Metadata.Description };
                 ClearModelCaches();
@@ -249,7 +295,8 @@ internal static class RuntimeCards
         CheckPreconditions(card);
         StorePackage(card);
         return Activate(card, explicitRetry: true,
-            commit: model => PersistLibrary(ReplaceEntry(installed, DescribeInstalled(card, model, contentDigest, hidden: false))));
+            commit: model => PersistLibrary(ReplaceEntry(installed, DescribeInstalled(card, model, contentDigest, hidden: false)
+                with { Update = installed?.Update })));
     }
 
     internal static void Restore()
@@ -279,7 +326,7 @@ internal static class RuntimeCards
         {
             var records = ReadLibrary();
             var valid = records.OfType<InstalledCard>().Where(item => !string.IsNullOrWhiteSpace(item.Id) &&
-                item.Digest is { Length: 64 } digest && digest.All(Uri.IsHexDigit)).ToList();
+                ValidDigest(item.Digest)).ToList();
             var duplicated = valid.GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase)
                 .Where(group => group.Count() > 1).Select(group => group.Key)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -297,16 +344,45 @@ internal static class RuntimeCards
             Log.Error($"[CharaLib] {error}");
             return;
         }
-        foreach (var item in cards.Where(item => !item.Hidden))
+        try
+        {
+            CharacterCardUpdateSession.Start(Root, !_libraryUnreadable && cards.Any(item => !item.Hidden && item.Update != null));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            _library = null;
+            StartupErrors.Add(CharaStyle.Local("无法锁定角色卡库。请检查文件权限后重试。",
+                "The character library could not be locked. Check its file permissions and try again."));
+            Log.Error($"[CharaLib] Cannot open the character card session: {error}");
+            return;
+        }
+        try
+        {
+            foreach (var item in cards.Where(item => !item.Hidden).OrderByDescending(item => item.Update != null))
+            {
+                try
+                {
+                    RestoreStored(item);
+                }
+                catch (Exception error)
+                {
+                    RecordRestoreError(item, error);
+                    if (NeedsRestart) break;
+                }
+            }
+        }
+        finally
         {
             try
             {
-                RestoreStored(item);
+                CharacterCardUpdateSession.FinishStartup(Root);
             }
-            catch (Exception error)
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
-                RecordRestoreError(item, error);
-                if (NeedsRestart) break;
+                RequireRestart();
+                StartupErrors.Add(CharaStyle.Local("角色卡库失去访问权限，请重启游戏后继续。",
+                    "Access to the character library was interrupted. Restart the game before continuing."));
+                Log.Error($"[CharaLib] Cannot retain the character card session: {error}");
             }
         }
     }
@@ -315,13 +391,22 @@ internal static class RuntimeCards
         HashSet<string>? chain = null, CharacterCard? card = null)
     {
         if (Loaded.TryGetValue(item.Id, out var existing)) return existing.Model!;
+        if (chain?.Contains(item.Id) == true)
+            throw new InvalidOperationException($"Circular PNG character dependency: {item.Id}.");
+        if (!item.Hidden && item.Update != null && CharacterCardUpdateSession.CanApplyUpdates)
+        {
+            var upgraded = TryApplyUpdate(item, chain);
+            if (upgraded != null) return upgraded;
+            item = FindInstalled(item.Id)!;
+        }
         card ??= ReadStoredCard(item);
         CheckPreconditions(card, chain);
         var contentDigest = _libraryUnreadable ? null : card.GetContentDigest();
         return Activate(card, commit: model =>
         {
             if (contentDigest == null) return;
-            var updated = DescribeInstalled(card, model, contentDigest, item.Hidden && !unarchive);
+            var updated = DescribeInstalled(card, model, contentDigest, item.Hidden && !unarchive)
+                with { Update = item.Update };
             if (item == updated) return;
             try
             {
@@ -333,6 +418,65 @@ internal static class RuntimeCards
             }
         });
     }
+
+    private static CharacterModel? TryApplyUpdate(InstalledCard item, HashSet<string>? chain)
+    {
+        var pending = item.Update!;
+        try
+        {
+            var card = ReadPendingUpdate(item, pending);
+            CheckPreconditions(card, chain);
+            // Keep startup recovery possible even if activation succeeds and the index cannot be committed.
+            AtomicWrite(UpdateMarker(card.Digest), [1]);
+            var model = Activate(card, commit: character =>
+            {
+                if (item.CharacterId != null && item.CharacterId != character.Id.ToString())
+                    throw new InvalidOperationException(CharaStyle.Local("更新更改了角色 ID。原角色包已保留。",
+                        "The update changed the character ID. The existing package is preserved."));
+            });
+            try
+            {
+                PersistLibrary(ReplaceEntry(item, DescribeInstalled(card, model, card.GetContentDigest(), hidden: false)));
+            }
+            catch
+            {
+                RequireRestart();
+                throw;
+            }
+            TryDelete(UpdateMarker(card.Digest));
+            return model;
+        }
+        catch (Exception error)
+        {
+            Log.Error($"[CharaLib] Update failed for {item.Id}: {error}");
+            PersistLibrary(ReplaceEntry(item, item with { Update = null }));
+            var message = $"{item.Filename ?? item.Id}: " + CharaStyle.Local(
+                $"更新到 {pending.Version} 失败。原角色包已保留。", $"The update to {pending.Version} failed. The existing package is preserved.");
+            if (NeedsRestart)
+                throw new InvalidOperationException(message + " " + CharaStyle.Local("请重启游戏以恢复旧版。",
+                    "Restart the game to restore the previous version."), error);
+            UpdateErrors.Add(message + "\n" + error.Message);
+            return null;
+        }
+    }
+
+    private static CharacterCard ReadPendingUpdate(InstalledCard item, PendingUpdate pending)
+    {
+        if (!ValidDigest(pending.Digest) || pending.Digest == item.Digest ||
+            !SemanticVersion.TryFromString(pending.Version, out var version) || version == null ||
+            item.Version != null && version.CompareTo(SemanticVersion.FromString(item.Version)) <= 0)
+            throw new InvalidDataException(CharaStyle.Local("角色卡更新记录无效。", "The queued update record is invalid."));
+        if (File.Exists(UpdateMarker(pending.Digest)))
+            throw new InvalidOperationException(CharaStyle.Local("上次安装此更新时游戏未正常退出。",
+                "The previous attempt to install this update was interrupted."));
+        var candidate = ReadStoredCard(item with { Digest = pending.Digest, Filename = pending.Filename });
+        if (candidate.Manifest.version != pending.Version)
+            throw new InvalidDataException(CharaStyle.Local("角色卡更新版本与收藏记录不符。",
+                "The package version doesn't match the queued update."));
+        return candidate;
+    }
+
+    private static bool ValidDigest(string? digest) => digest is { Length: 64 } && digest.All(Uri.IsHexDigit);
 
     private static CharacterCard ReadStoredCard(InstalledCard item)
     {
@@ -411,7 +555,8 @@ internal static class RuntimeCards
     }
 
     private static InstalledCard DescribeInstalled(CharacterCard card, CharacterModel model, string contentDigest, bool hidden) =>
-        new(card.Id, card.Digest, hidden, card.Filename, contentDigest, model.Id.ToString(), card.DisplayName);
+        new(card.Id, card.Digest, hidden, card.Filename, contentDigest, model.Id.ToString(), card.DisplayName,
+            card.Manifest.version);
 
     private static List<InstalledCard> ReplaceEntry(InstalledCard? existing, InstalledCard replacement) =>
         existing == null ? _library!.Append(replacement).ToList()
@@ -459,14 +604,17 @@ internal static class RuntimeCards
                 var minimum = dependency.minVersion == null ? null : SemanticVersion.FromString(dependency.minVersion);
                 var loaded = ModManager.GetLoadedMods().FirstOrDefault(mod =>
                     string.Equals(mod.manifest?.id, dependency.id, StringComparison.OrdinalIgnoreCase));
-                if (loaded == null && _library?.FirstOrDefault(item =>
-                        item.Id.Equals(dependency.id, StringComparison.OrdinalIgnoreCase)) is { } stored)
+                if (loaded == null && FindInstalled(dependency.id) is { } stored)
                 {
                     var package = ReadStoredCard(stored);
-                    if (SupportsVersion(SemanticVersion.FromString(package.Manifest.version!), minimum))
+                    var queuedVersionFits = CharacterCardUpdateSession.CanApplyUpdates && !stored.Hidden &&
+                        stored.Update != null && SemanticVersion.TryFromString(stored.Update.Version, out var candidate) &&
+                        SupportsVersion(candidate, minimum);
+                    if (queuedVersionFits || SupportsVersion(SemanticVersion.FromString(package.Manifest.version!), minimum))
                     {
                         RestoreStored(stored, chain: chain, card: package);
-                        continue;
+                        loaded = ModManager.GetLoadedMods().FirstOrDefault(mod =>
+                            string.Equals(mod.manifest?.id, dependency.id, StringComparison.OrdinalIgnoreCase));
                     }
                 }
                 if (loaded == null || !SupportsVersion(loaded.version, minimum))

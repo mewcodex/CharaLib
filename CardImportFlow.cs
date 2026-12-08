@@ -121,8 +121,11 @@ internal sealed class CardImportFlow : Node
 
     private void ShowTrust(CharacterCard card)
     {
-        var dialog = new CharaDialog("CharacterCardTrust", Local("信任这个角色包？", "Trust this character package?"),
-            Local("信任并导入", "Trust and import"), () => Activate(card));
+        var update = RuntimeCards.IsUpdate(card);
+        var titleText = update ? Local("信任这个角色更新？", "Trust this character update?")
+            : Local("信任这个角色包？", "Trust this character package?");
+        var action = update ? Local("信任并安排更新", "Trust and queue update") : Local("信任并导入", "Trust and import");
+        var dialog = new CharaDialog("CharacterCardTrust", titleText, action, () => Activate(card, update));
         var filename = card.Filename;
         var author = string.IsNullOrWhiteSpace(card.Manifest.author) ? Local("未填写", "Unspecified") : card.Manifest.author;
         var title = Text(card.DisplayName, 30, Ink);
@@ -130,24 +133,40 @@ internal sealed class CardImportFlow : Node
         dialog.Content.AddChild(title);
         dialog.AddMessage(Local($"文件  {filename}\n模组 ID  {card.Id}\n版本  {card.Manifest.version}\n清单作者  {author}",
             $"File  {filename}\nMod ID  {card.Id}\nVersion  {card.Manifest.version}\nManifest author  {author}"), Muted);
-        dialog.AddMessage(Local("此角色含 C# 代码。确认后会立即在游戏内运行，并在以后启动时自动恢复。",
-            "This package contains C# code. Importing runs it in the game and restores it on future launches."));
+        dialog.AddMessage(update
+            ? Local("此包包含 C# 代码。更新会在重启时尝试安装。归档中的角色、尚未结束的模组存档或其他正在运行的游戏会让更新继续等待。",
+                "This package contains C# code. The update will be tried on restart. Archived cards, unfinished modded runs, and other running game sessions defer it.")
+            : Local("此角色含 C# 代码。确认后会立即在游戏内运行，并在以后启动时自动恢复。",
+                "This package contains C# code. Importing runs it in the game and restores it on future launches."));
         dialog.ShowWithin(_menu, new Vector2I(780, 500));
     }
 
-    private async void Activate(CharacterCard card)
+    private async void Activate(CharacterCard card, bool update)
     {
         if (!InScope || _importing) return;
         _importing = true;
         CharaDialog? progress = null;
         try
         {
-            progress = Progress("ActivateCharacterCard", Local("载入角色", "Loading character"),
-                Local("正在加载角色模型和资源。", "Loading character models and assets."), canCancel: false);
+            progress = update
+                ? Progress("ActivateCharacterCard", Local("准备角色更新", "Preparing character update"),
+                    Local("正在保存新版角色包。", "Saving the new character package."), canCancel: false)
+                : Progress("ActivateCharacterCard", Local("载入角色", "Loading character"),
+                    Local("正在加载角色模型和资源。", "Loading character models and assets."), canCancel: false);
             var tree = GetTree();
             await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
             await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
             if (!InScope) return;
+            if (update)
+            {
+                RuntimeCards.QueueUpdate(card);
+                MainMenu.ActiveBook(_menu)?.Synchronize();
+                progress.Dismiss();
+                CharaDialog.Message(_menu, "CharacterCardResult", Local("已安排角色更新", "Character update queued"),
+                    Local($"已保存 {card.DisplayName} {card.Manifest.version}。可以继续使用当前版本，也可在卡册取消更新。",
+                        $"{card.DisplayName} {card.Manifest.version} is queued. Keep playing the current version, or cancel the update in the album."));
+                return;
+            }
             var character = MainMenu.Import(_menu, card);
             progress.Dismiss();
             ShowSuccess(character);
@@ -157,7 +176,8 @@ internal sealed class CardImportFlow : Node
             if (!IsInsideTree()) return;
             progress?.Dismiss();
             if (RuntimeCards.NeedsRestart) _menu.RefreshButtons();
-            ShowFailure(Local("无法导入角色卡", "Couldn't import the card"), error);
+            ShowFailure(update ? Local("无法安排角色更新", "Couldn't queue the update")
+                : Local("无法导入角色卡", "Couldn't import the card"), error);
         }
         finally
         {

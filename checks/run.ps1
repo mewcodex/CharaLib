@@ -8,7 +8,7 @@ param(
     [switch]$Restore,
     [switch]$Render,
     [switch]$AllCards,
-    [ValidateSet('Png','Sdk','Preview','Recovery','Unsupported','Archive','ArchiveDependency')]
+    [ValidateSet('Png','Sdk','Preview','Recovery','Unsupported','Archive','ArchiveDependency','Update')]
     [string]$Mode = 'Png',
     [switch]$SmallWindow,
     [ValidateRange(30, 300)]
@@ -19,7 +19,10 @@ param(
     [switch]$WithoutBaseLib,
     [switch]$ArchiveForContinue,
     [switch]$RepairForContinue,
-    [switch]$LegacyArchiveForContinue
+    [switch]$LegacyArchiveForContinue,
+    [ValidateSet('Queue','Deferred','Applied','Failed','Recovered','Interrupted')]
+    [string]$UpdateCheck,
+    [string]$UpdateFixture
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,6 +36,10 @@ if ($RepairForContinue -and ($Mode -ne 'Png' -or $Sample -ne 'Aeonglass' -or $Ar
 if ($LegacyArchiveForContinue -and (!$ArchiveForContinue -or !$Restore -or $Mode -ne 'Png')) {
     throw 'LegacyArchiveForContinue requires an existing archived PNG save and -ArchiveForContinue -Restore.'
 }
+if ($Mode -eq 'Update' -and (!$UpdateCheck -or !$UpdateFixture -or
+    !(Test-Path -LiteralPath $UpdateFixture -PathType Container) -or ($Restore -eq ($UpdateCheck -eq 'Queue')))) {
+    throw 'Update requires -UpdateFixture and -UpdateCheck. Use -Restore after Queue.'
+}
 if ($FourByThree -and (!$Render -or $Mode -notin 'Png','Preview')) {
     throw 'FourByThree requires -Render and Png or Preview mode.'
 }
@@ -45,13 +52,14 @@ if (Get-CimInstance Win32_Process -Filter "Name='SlayTheSpire2.exe'" | Where-Obj
     throw 'The dedicated test game is already running.'
 }
 $profile = if ($Mode -eq 'Png') { "CharacterCard-$Sample-$Session" } else { "CharaLib-$Mode-$Session" }
-$phase = if ($Restore) { 'restore' } else { 'import' }
+$phase = if ($Mode -eq 'Update') { $UpdateCheck.ToLowerInvariant() } elseif ($Restore) { 'restore' } else { 'import' }
 $albumCheck = switch ($Mode) {
     Sdk { if ($Restore) { 'resume' } else { 'sdk' } }
     Preview { 'preview' }
     Unsupported { 'unsupported' }
     Archive { 'archive' }
     ArchiveDependency { 'archive-dependency' }
+    Update { "update-$($UpdateCheck.ToLowerInvariant())" }
 }
 $size = if ($FourByThree) { @{X=1280;Y=960} } elseif ($Mode -eq 'Preview' -and !$SmallWindow) {
     @{X=1920;Y=1080}
@@ -112,6 +120,7 @@ $process = Start-Process -FilePath $exe -WorkingDirectory $Runtime -ArgumentList
         CHARALIB_ARCHIVED_RUN = [string][int]$ArchiveForContinue.IsPresent
         CHARALIB_REPAIR_RUN = [string][int]$RepairForContinue.IsPresent
         CHARALIB_LEGACY_ARCHIVE_CHOICE = [string][int]$LegacyArchiveForContinue.IsPresent
+        CHARALIB_UPDATE_FIXTURE = if ($Mode -eq 'Update') { (Resolve-Path -LiteralPath $UpdateFixture).Path } else { $null }
     }
 try {
     if (!$process.WaitForExit($TimeoutSeconds * 1000)) { throw "Native probe timed out: $log" }

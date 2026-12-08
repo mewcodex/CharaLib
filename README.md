@@ -21,6 +21,8 @@ A single-player character album and modding SDK for Slay the Spire 2 v0.114.0 on
 
 已成功载入过的角色卡会记录角色内容的校验值。若收藏中的 PNG 丢失或损坏，可以重新导入原文件，也可以使用同一代码、资源和角色配置制作的另一版封面来修复。较早版本的收藏需先成功恢复一次，才支持用另一版封面修复。
 
+导入同一模组 ID 的新版 PNG 时，可确认并安排更新。卡册会显示待更新的版本，也可取消。更新会在重启时尝试，本机任何档案仍有未结束的模组存档、当前卡已归档，或另一游戏进程仍在使用同一角色卡库时会继续等待。角色 ID 需要保持一致。更新加载失败时会保留旧包，若新版代码已开始运行，请重启游戏恢复旧版。
+
 ## 两种竖版模板
 
 发行包的 `templates` 提供 **A 封面版**和 **B 吊牌版**。A 以角色图、竖向标题和底部简要属性为主。B 以纸面信息为主，包含初始属性、遗物、卡池构成和关键词。两个示例均有 JSON、PNG 输出和排版脚本，可替换自有插图。
@@ -86,3 +88,5 @@ dotnet build checks/fixtures/SdkFixture.csproj -c Release -p:BaseLibDll='D:/mods
 ```
 
 安装包提供 CharaLib、两种封面模板和 `pack.py`。源码的工具位于 `tools`。`checks/run.ps1` 可在专用游戏副本中运行 PNG、SDK、普通卡册和中断恢复测试，使用独立存档和模组目录。SDK 探针用到 BaseLib 与其兼容辅助模组。
+
+PNG 更新探针使用 `-Mode Update` 和专用角色包目录 `-UpdateFixture`。目录需包含永世沙漏的 `original.png`、提高版本号的 `update.png`，以及版本更高、初始化入口无效的 `broken.png`。首次用 `-UpdateCheck Queue`，之后以同一 `-Session` 加 `-Restore` 检查延迟安装、应用更新和失败恢复。

@@ -3,7 +3,7 @@
   "name": "CharaLib",
   "description": "A singleplayer character album, PNG role cards, and an opt-in character SDK with private pools.",
   "author": "CharaLib",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "min_game_version": "0.114.0",
   "has_dll": true,
   "has_pck": false,

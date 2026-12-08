@@ -143,6 +143,8 @@ internal sealed class CharacterBook : ColorRect
     private readonly VBoxContainer _distribution;
     private readonly Button _select;
     private readonly Button _archive;
+    private readonly HBoxContainer _pendingUpdate;
+    private readonly Label _pendingVersion;
     private readonly CheckButton _showHidden;
     private readonly Label _emptyHint;
     private static readonly Shader DefaultCover = new()
@@ -425,6 +427,17 @@ internal sealed class CharacterBook : ColorRect
         _characterInfo = Text("", SmallSize, Muted);
         _characterInfo.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
         right.AddChild(_characterInfo);
+        _pendingUpdate = new HBoxContainer { Visible = false };
+        _pendingUpdate.AddThemeConstantOverride("separation", 12);
+        _pendingVersion = Text("", SmallSize, Gold);
+        _pendingVersion.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _pendingVersion.VerticalAlignment = VerticalAlignment.Center;
+        _pendingVersion.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+        _pendingUpdate.AddChild(_pendingVersion);
+        var cancelUpdate = Button(Local("取消更新", "Cancel update"), "CancelCharacterUpdate");
+        cancelUpdate.Pressed += CancelUpdate;
+        _pendingUpdate.AddChild(cancelUpdate);
+        right.AddChild(_pendingUpdate);
         right.AddChild(footer);
         _select = CharaStyle.Button(Local("选用这张卡", "Select character"), "SelectAlbumCharacter", primary: true);
         _select.SizeFlagsHorizontal = SizeFlags.ExpandFill;
@@ -1096,6 +1109,24 @@ internal sealed class CharacterBook : ColorRect
         var locked = NativeButton(role)?.IsLocked == true;
         _select.Disabled = _current == null || hidden || locked || RuntimeCards.NeedsRestart;
         _select.Text = locked ? Local("尚未解锁", "Locked") : Local("选用这张卡", "Select character");
+        var queuedVersion = _current == null ? null : RuntimeCards.QueuedVersion(_current);
+        _pendingUpdate.Visible = queuedVersion != null;
+        _pendingVersion.Text = queuedVersion == null ? "" : Local($"待更新 · {queuedVersion}", $"Update queued · {queuedVersion}");
+    }
+
+    private void CancelUpdate()
+    {
+        if (_current == null) return;
+        try
+        {
+            RuntimeCards.CancelUpdate(_current);
+            UpdateActions(_current.Character);
+        }
+        catch (Exception error)
+        {
+            Log.Error($"[CharaLib] {error}");
+            CharaDialog.Message(this, "AlbumUpdateError", Local("无法取消更新", "Couldn't cancel the update"), error.Message);
+        }
     }
 
     private void ToggleHidden()
