@@ -378,24 +378,31 @@ internal sealed class CharacterBook : ColorRect
         _characterName.Name = "AlbumCharacterTitle";
         _characterName.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         _characterName.AutowrapMode = TextServer.AutowrapMode.WordSmart;
-        _characterName.MaxLinesVisible = 2;
+        _characterName.MaxLinesVisible = 3;
         _characterName.VerticalAlignment = VerticalAlignment.Center;
         _characterName.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
         _characterName.Resized += FitCharacterTitle;
         heading.AddChild(_characterName);
+        var headingActions = new HBoxContainer
+        {
+            CustomMinimumSize = new Vector2(0, ControlHeight + 14),
+            SizeFlagsVertical = SizeFlags.ShrinkBegin
+        };
+        headingActions.AddThemeConstantOverride("separation", 10);
+        heading.AddChild(headingActions);
         var settings = Button(Local("⚙ 设置", "⚙ Settings"), "CharacterCardSettings");
         settings.CustomMinimumSize = new Vector2(110, ControlHeight);
         settings.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         settings.AddThemeFontSizeOverride("font_size", SmallSize);
         settings.TooltipText = Local("打开作者提供的角色设置", "Open settings provided by character authors");
         settings.Pressed += OpenSettings;
-        heading.AddChild(settings);
+        headingActions.AddChild(settings);
         var close = Button("×", "CloseCharacterCardAlbum");
         close.CustomMinimumSize = new Vector2(ControlHeight, ControlHeight);
         close.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         close.TooltipText = Local("收起角色卡册", "Close character album");
         close.Pressed += Close;
-        heading.AddChild(close);
+        headingActions.AddChild(close);
         _stats = Text("", BodySize, Ink);
         right.AddChild(_stats);
 
@@ -491,6 +498,7 @@ internal sealed class CharacterBook : ColorRect
         Show();
         _roleSearch.Text = "";
         _page = 0;
+        _coverScroll.ScrollVertical = 0;
         Refresh(revealCurrent: true);
         FocusCurrentTile();
         if (_liveArtworkTree == null)
@@ -549,10 +557,23 @@ internal sealed class CharacterBook : ColorRect
         _returnFocus = null;
     }
 
-    private void FocusCurrentTile()
+    private async void FocusCurrentTile()
     {
         var tile = _current == null ? null : _tiles.GetValueOrDefault(_current.Id);
-        CharaStyle.Focus(tile ?? (_browseBar.Visible ? _headerImport : _import));
+        var target = tile ?? (_browseBar.Visible ? _headerImport : _import);
+        if (!_coverScroll.IsAncestorOf(target))
+        {
+            CharaStyle.Focus(target);
+            return;
+        }
+
+        // A new tile can receive focus before the grid assigns it a position.
+        _coverScroll.FollowFocus = false;
+        CharaStyle.Focus(target);
+        _coverScroll.FollowFocus = true;
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        if (_opening && IsInstanceValid(target) && target.HasFocus())
+            _coverScroll.EnsureControlVisible(target);
     }
 
     private static void OpenImportPicker()
@@ -1136,20 +1157,22 @@ internal sealed class CharacterBook : ColorRect
 
     private void FitCharacterTitle()
     {
-        FitTitleFont(_characterName, 52, 38);
+        FitTitleFont(_characterName, 52, 46, 1);
+        if (_characterName.GetLineCount() > 1)
+            FitTitleFont(_characterName, 52, 38, 2);
         var lines = Math.Clamp(_characterName.GetLineCount(), 1, _characterName.MaxLinesVisible);
         var lineSpacing = _characterName.GetThemeConstant("line_spacing");
         var height = lines * _characterName.GetLineHeight() + (lines - 1) * lineSpacing + 4;
         _characterName.CustomMinimumSize = new Vector2(0, height);
     }
 
-    private static void FitTitleFont(Label label, int largestSize, int smallestSize)
+    private static void FitTitleFont(Label label, int largestSize, int smallestSize, int? maxLines = null)
     {
         if (label.Size.X <= 0) return;
         for (var size = largestSize; size >= smallestSize; size--)
         {
             label.AddThemeFontSizeOverride("font_size", size);
-            if (label.GetLineCount() <= label.MaxLinesVisible) break;
+            if (label.GetLineCount() <= (maxLines ?? label.MaxLinesVisible)) break;
         }
     }
 

@@ -47,7 +47,16 @@ public static class Fixture
             typeof(CatalogueRole13)
         ];
         for (var i = 0; i < roles.Length; i++)
-            CharaLibApi.Register(new CharacterRegistration(roles[i], [], $"Catalogue role {i + 1:00}"));
+        {
+            var title = i switch
+            {
+                0 => "Scout",
+                1 => "The Cartographer of the Spire",
+                2 => "The Cartographer of the Forgotten Spire",
+                _ => $"Catalogue role {i + 1:00}"
+            };
+            CharaLibApi.Register(new CharacterRegistration(roles[i], [], title));
+        }
 #endif
         try
         {

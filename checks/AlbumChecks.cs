@@ -366,8 +366,9 @@ internal static class AlbumChecks
         var first = (Button)album.FindChild("AlbumCard_" + cards[0].Id, true, false)!;
         var lastRole = cards[^1];
         await Capture(tree, "catalogue");
-        Probe.Check(import.IsVisibleInTree() && !scroll.IsAncestorOf(import) && scroll.GetGlobalRect().HasPoint(first.GetGlobalRect().Position),
-            "import and the first role are both available above the fold without scrolling through the catalogue");
+        Probe.Check(import.IsVisibleInTree() && !scroll.IsAncestorOf(import) && scroll.ScrollVertical == 0 &&
+                    scroll.GetGlobalRect().Encloses(first.GetGlobalRect()),
+            $"import and the entire first role are visible when the catalogue opens (scroll {scroll.ScrollVertical})");
         var columns = (HBoxContainer)album.FindChild("AlbumAnimatedColumns", true, false)!;
         Probe.Check(Mathf.Abs(columns.GetChild<Control>(0).Size.X - columns.GetChild<Control>(1).Size.X) <= 70,
             "the import and search row leaves balanced space for card details");
@@ -408,6 +409,52 @@ internal static class AlbumChecks
         Probe.Check(search.HasFocus() && next.IsVisibleInTree() && !next.Disabled &&
                     album.FindChild("AlbumCard_" + cards[0].Id, true, false) != null && scroll.ScrollVertical == 0,
             "clearing search returns to the first page without losing keyboard focus");
+
+        var title = (Label)album.FindChild("AlbumCharacterTitle", true, false)!;
+        var settings = (Button)album.FindChild("CharacterCardSettings", true, false)!;
+        var close = (Button)album.FindChild("CloseCharacterCardAlbum", true, false)!;
+        var shortRole = cards.Single(card => card.ModelId == FixtureId("CatalogueRole01"));
+        var longRole = cards.Single(card => card.ModelId == FixtureId("CatalogueRole02"));
+        var longestRole = cards.Single(card => card.ModelId == FixtureId("CatalogueRole03"));
+        async Task SelectHeader(RuntimeCards.AlbumCard card, int minLines, int maxLines)
+        {
+            SetQuery(card.Title);
+            Press(album, "AlbumCard_" + card.Id);
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            await Capture(tree, $"title-{card.ModelId.Entry.ToLowerInvariant()}");
+            var lines = title.GetLineCount();
+            Probe.Check(title.Text == card.Title && lines >= minLines && lines <= maxLines &&
+                        title.GetVisibleLineCount() == lines, $"{card.Title} is fully visible ({title.GetVisibleLineCount()}/{lines} lines)");
+        }
+
+        await SelectHeader(shortRole, 1, 1);
+        var shortSettings = settings.GetGlobalRect();
+        var shortClose = close.GetGlobalRect();
+        foreach (var card in new[] { longRole, longestRole })
+        {
+            await SelectHeader(card, 2, 3);
+            Probe.Check(settings.GetGlobalRect().IsEqualApprox(shortSettings) && close.GetGlobalRect().IsEqualApprox(shortClose),
+                $"the settings and close controls stay in place for {card.Title} (settings {shortSettings} to {settings.GetGlobalRect()})");
+        }
+
+        SetQuery("");
+        var topTile = (Button)album.FindChild("AlbumCard_" + cards[0].Id, true, false)!;
+        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        topTile.GrabFocus();
+        var lowerTile = (Button)album.FindChild("AlbumCard_" + cards[6].Id, true, false)!;
+        SendControllerAction(MegaInput.down);
+        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        SendControllerAction(MegaInput.down);
+        await Probe.Until(tree, () => lowerTile.HasFocus() && scroll.ScrollVertical > 0 &&
+            lowerTile.GetGlobalRect().End.Y <= scroll.GetGlobalRect().End.Y + 1,
+            "controller navigation scrolls the newly focused row fully into view");
+        album.Close();
+        await Probe.Until(tree, () => !album.Visible, "closing the scrolled catalogue finishes");
+        album.EntryButton.EmitSignal(BaseButton.SignalName.Pressed);
+        await Probe.Until(tree, () => columns.Scale.X >= .999f, "the catalogue finishes reopening");
+        Probe.Check(scroll.ScrollVertical == 0, "reopening the catalogue starts at the top");
+
         Probe.Check(!RuntimeCards.HasHotModels && cards.All(card => card.Character == null),
             "long-list navigation and import cancellation leave the SDK roles unloaded");
     }
