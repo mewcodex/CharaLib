@@ -199,7 +199,7 @@ internal sealed class CharacterBook : ColorRect
     private readonly Dictionary<string, (string VersionKey, Texture2D Texture, long LastUsed)> _covers = new();
     private readonly Dictionary<string, Button> _tiles = new();
     private readonly Dictionary<Control, FocusModeEnum> _savedFocusModes = [];
-    private readonly List<(TextureRect Native, TextureRect Preview)> _liveCovers = [];
+    private readonly List<(TextureRect Native, TextureRect Preview, Texture2D? Original, Control? CoverMark)> _liveCovers = [];
     private RuntimeCards.AlbumCard? _current;
     private Control? _returnFocus;
     private SceneTree? _liveArtworkTree;
@@ -308,7 +308,7 @@ internal sealed class CharacterBook : ColorRect
         _headerImport.TooltipText = Local("拖入原始 PNG，或点击选择文件", "Drop the original PNG here or click to browse");
         _headerImport.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         _headerImport.Pressed += OpenImportPicker;
-        _import = Button(Local("+\n导入角色卡\n拖入或选择 PNG", "+\nImport card\nChoose PNG"), "ImportFromAlbum");
+        _import = Button(Local("+\n导入角色卡\n拖入 PNG", "+\nImport card\nChoose PNG"), "ImportFromAlbum");
         _import.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
         _import.TooltipText = _headerImport.TooltipText;
         _import.AddThemeStyleboxOverride("normal", Plate(Field, Border, ControlRadius, 4, 8));
@@ -602,11 +602,13 @@ internal sealed class CharacterBook : ColorRect
     {
         if (!Visible) return;
         // A mod can replace its native button portrait after rendering its first scene.
-        foreach (var (native, preview) in _liveCovers)
+        foreach (var (native, preview, original, coverMark) in _liveCovers)
         {
-            if (!IsInstanceValid(native) || native.Texture is not { } texture) continue;
-            if (preview.Texture != texture && (preview.Texture is not AtlasTexture crop || crop.Atlas != texture))
-                preview.Texture = FramedPortrait(texture);
+            if (!IsInstanceValid(native)) continue;
+            var texture = native.Texture ?? original;
+            if (preview.Texture == texture || preview.Texture is AtlasTexture crop && crop.Atlas == texture) continue;
+            preview.Texture = texture == null ? null : FramedPortrait(texture);
+            if (coverMark != null) coverMark.Visible = texture == null;
         }
     }
 
@@ -973,6 +975,7 @@ internal sealed class CharacterBook : ColorRect
     private void RenderDefaultCover(Control art, RuntimeCards.AlbumCard card, Texture2D? image)
     {
         var role = card.Character;
+        var title = SafeTitle(card);
         var accent = (role?.NameColor ?? new Color("c3a2e8")).Lerp(new Color("c3a2e8"), .66f);
         var background = new ShaderMaterial { Shader = DefaultCover };
         background.SetShaderParameter("top", accent.Darkened(.5f));
@@ -986,14 +989,15 @@ internal sealed class CharacterBook : ColorRect
         };
         AddCoverLayer(art, portrait);
         portrait.OffsetBottom = -50;
-        if (NativeButton(role)?.GetNodeOrNull<TextureRect>("%Icon") is { } native)
-        {
-            if (native.Texture is { } texture) portrait.Texture = FramedPortrait(texture);
-            _liveCovers.Add((native, portrait));
-        }
         var shade = new ColorRect { Material = new ShaderMaterial { Shader = CardArtShade } };
         AddCoverLayer(art, shade);
         shade.OffsetBottom = -50;
+
+        var native = NativeButton(role)?.GetNodeOrNull<TextureRect>("%Icon");
+        if (native?.Texture is { } texture) portrait.Texture = FramedPortrait(texture);
+        var coverMark = image == null ? AddCoverMark(art, title, accent) : null;
+        if (coverMark != null) coverMark.Visible = portrait.Texture == null;
+        if (native != null) _liveCovers.Add((native, portrait, image, coverMark));
 
         var label = new PanelContainer();
         label.AddThemeStyleboxOverride("panel", Plate(accent.Lightened(.28f), Colors.Transparent, 2));
@@ -1013,9 +1017,9 @@ internal sealed class CharacterBook : ColorRect
         eyelet.OffsetTop = 12;
         eyelet.OffsetBottom = 21;
 
-        if (card.Version is { } version)
+        if (DisplayVersion(card.Version) is { } version)
         {
-            var edition = Text("v" + version, 10, new Color("f3f2ee"));
+            var edition = Text(version, 10, new Color("f3f2ee"));
             edition.HorizontalAlignment = HorizontalAlignment.Right;
             edition.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
             AddCoverLayer(art, edition, LayoutPreset.TopRight);
@@ -1025,7 +1029,6 @@ internal sealed class CharacterBook : ColorRect
             edition.OffsetBottom = 24;
         }
 
-        var title = SafeTitle(card);
         var vertical = title.Any(character => character is >= '\u3400' and <= '\u9fff');
         var caption = Text(vertical ? VerticalTitle(title, 7) : title,
             vertical ? Math.Min(31, 167 / Math.Clamp(title.Length, 2, 7)) : 25, Colors.White);
@@ -1063,6 +1066,26 @@ internal sealed class CharacterBook : ColorRect
         AddCoverLayer(art, frame);
     }
 
+    private static Control AddCoverMark(Control art, string title, Color accent)
+    {
+        const int diameter = 84;
+        var mark = new Panel { Name = "DefaultCoverMark" };
+        mark.AddThemeStyleboxOverride("panel", Plate(new Color("141524"), accent.Darkened(.28f), diameter / 2));
+        AddCoverLayer(art, mark, LayoutPreset.Center);
+        mark.OffsetLeft = -diameter / 2;
+        mark.OffsetRight = diameter / 2;
+        mark.OffsetTop = -diameter / 2 - 8;
+        mark.OffsetBottom = diameter / 2 - 8;
+        var name = title.Trim();
+        if (name.StartsWith("The ", StringComparison.OrdinalIgnoreCase)) name = name[4..].TrimStart();
+        var firstCharacter = name.Length == 0 ? "◇" : System.Globalization.StringInfo.GetNextTextElement(name);
+        var glyph = Heading(firstCharacter, 44);
+        glyph.AddThemeColorOverride("font_color", accent.Lightened(.46f));
+        glyph.HorizontalAlignment = HorizontalAlignment.Center;
+        AddCoverLayer(mark, glyph);
+        return mark;
+    }
+
     private static Texture2D FramedPortrait(Texture2D texture)
     {
         var size = texture.GetSize();
@@ -1087,13 +1110,14 @@ internal sealed class CharacterBook : ColorRect
         context.AddThemeConstantOverride("separation", 1);
         footer.AddChild(context);
         var prefix = SafeTitle(card) + " · ";
-        var source = Text(card.Source.StartsWith(prefix, StringComparison.Ordinal) ? card.Source[prefix.Length..] : card.Source, 13, ink);
+        var sourceName = card.Source.StartsWith(prefix, StringComparison.Ordinal) ? card.Source[prefix.Length..] : card.Source;
+        var source = Text(sourceName, 13, ink);
         source.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
         source.MouseFilter = MouseFilterEnum.Ignore;
         context.AddChild(source);
-        if (!string.IsNullOrWhiteSpace(card.Author))
+        if (card.Author?.Trim() is { Length: > 0 } authorName && !sourceName.Equals(authorName, StringComparison.OrdinalIgnoreCase))
         {
-            var author = Text(card.Author, 10, new Color("5a5260"));
+            var author = Text(authorName, 10, new Color("5a5260"));
             author.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
             author.MouseFilter = MouseFilterEnum.Ignore;
             context.AddChild(author);
@@ -1103,6 +1127,13 @@ internal sealed class CharacterBook : ColorRect
             AddMetric(footer, role.StartingHp, Local("生命", "HP"), ink);
         }
     }
+
+    private static string? DisplayVersion(string? version) => version?.Trim() switch
+    {
+        null or "" => null,
+        var text when text.StartsWith("v", StringComparison.OrdinalIgnoreCase) => text,
+        var text => "v" + text
+    };
 
     private static void AddMetric(HBoxContainer footer, int value, string label, Color ink)
     {
@@ -1198,8 +1229,9 @@ internal sealed class CharacterBook : ColorRect
         _relicImage.Texture = relic?.Icon;
         (_relicImage.GetParent() as Control)!.Visible = relic != null;
         _characterInfo.Text = _current == null ? "" : string.Join("  ·  ", new[] {
-            _current.Source, _current.Author, _current.Version is { } version ? "v" + version : null,
-            hidden ? Local("已移出", "Archived") : null }.Where(text => !string.IsNullOrWhiteSpace(text)));
+            _current.Source, _current.Author, DisplayVersion(_current.Version),
+            hidden ? Local("已移出", "Archived") : null }.Where(text => !string.IsNullOrWhiteSpace(text))
+            .Select(text => text!.Trim()).Distinct(StringComparer.OrdinalIgnoreCase));
         _allCards.Text = Local($"查看全部 {collection.Length} 张 ›", $"View {collection.Length} cards ›");
         _allCards.Disabled = collection.Length == 0;
         _poolSection.Visible = collection.Length != 0;

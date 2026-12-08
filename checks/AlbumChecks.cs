@@ -23,6 +23,7 @@ namespace CharaLib;
 
 internal static class AlbumChecks
 {
+    private static CharacterModel? _missingPortrait;
     private static ModelId Amber => FixtureId("PrivateAmber");
     private static ModelId Jade => FixtureId("PrivateJade");
     private static ModelId AmberCard => FixtureId("AmberSkill");
@@ -187,6 +188,7 @@ internal static class AlbumChecks
                 "CharaLib moves the mod role into the album and keeps the native character buttons visible");
             if (mode == "settings")
             {
+                await CheckMissingCover(screen, album, external);
                 await CheckNativeSettings(menu, screen, album, external);
                 Log.Info("CHARALIB_ALBUM PASS settings");
                 return;
@@ -457,6 +459,70 @@ internal static class AlbumChecks
 
         Probe.Check(!RuntimeCards.HasHotModels && cards.All(card => card.Character == null),
             "long-list navigation and import cancellation leave the SDK roles unloaded");
+    }
+
+    private static bool OmitSelectPortrait(CharacterModel __instance, ref CompressedTexture2D? __result)
+    {
+        if (__instance != _missingPortrait) return true;
+        __result = null;
+        return false;
+    }
+
+    private static async Task CheckMissingCover(NCharacterSelectScreen screen, CharacterBook album, RuntimeCards.AlbumCard entry)
+    {
+        var tree = screen.GetTree();
+        var icon = Buttons(screen).Single(button => button.Character == entry.Character).GetNode<TextureRect>("%Icon");
+        var texture = icon.Texture;
+        var manifest = ModManager.GetLoadedMods().Single(mod => mod.manifest?.id == "Mathematician").manifest!;
+        var originalName = manifest.name;
+        var originalVersion = manifest.version;
+        var patcher = new Harmony("chara-lib.probe.missing-cover");
+        var getter = AccessTools.PropertyGetter(typeof(CharacterModel), nameof(CharacterModel.CharacterSelectIcon));
+        var columns = (Control)album.FindChild("AlbumAnimatedColumns", true, false)!;
+        album.Close();
+        await Probe.Until(tree, () => !album.Visible, "the album closes before simulating missing art");
+        _missingPortrait = entry.Character;
+        try
+        {
+            patcher.Patch(getter, prefix: new HarmonyMethod(AccessTools.DeclaredMethod(typeof(AlbumChecks), nameof(OmitSelectPortrait))));
+            icon.Texture = null;
+            manifest.name = " ";
+            manifest.version = " v0.1.2 ";
+            album.Open();
+            await Probe.Until(tree, () => columns.Scale.X >= .999f, "the album opens with the installed role missing its portrait");
+            var tile = album.FindChild("AlbumCard_" + entry.Id, true, false)!;
+            var portrait = (TextureRect)tile.FindChild("DefaultPortrait", true, false)!;
+            var mark = (Control?)tile.FindChild("DefaultCoverMark", true, false);
+            var labels = tile.FindChildren("*", "Label", true, false).OfType<Label>().Select(label => label.Text).ToArray();
+            Probe.Check(portrait.Texture == null && mark?.IsVisibleInTree() == true &&
+                        tile.FindChild("DefaultCardPaper", true, false) != null &&
+                        RuntimeCards.Album.Single(card => card.Id == entry.Id).Source == manifest.id &&
+                        labels.Count(text => text == manifest.id) == 1 && labels.Contains("v0.1.2"),
+                "a normal mod without art or a manifest name keeps its styled card, mod ID and version");
+            var import = (Button)album.FindChild("ImportFromAlbum", true, false)!;
+            var textWidth = import.Size.X - import.GetThemeStylebox("normal").GetMinimumSize().X;
+            var importFont = import.GetThemeFont("font");
+            var importFontSize = import.GetThemeFontSize("font_size");
+            Probe.Check(import.Text.Split('\n').All(line => importFont.GetStringSize(line, fontSize: importFontSize).X <= textWidth),
+                "the import card displays all of its instructions at the current window size");
+            await Capture(tree, "missing-portrait");
+            icon.Texture = texture;
+            await Probe.Until(tree, () => portrait.Texture != null && !mark!.Visible, "art arriving after the album opens replaces the cover mark");
+            icon.Texture = null;
+            await Probe.Until(tree, () => portrait.Texture == null && mark!.Visible, "the cover mark returns if the portrait is cleared");
+        }
+        finally
+        {
+            manifest.name = originalName;
+            manifest.version = originalVersion;
+            icon.Texture = texture;
+            patcher.Unpatch(getter, HarmonyPatchType.Prefix, patcher.Id);
+            _missingPortrait = null;
+        }
+        album.Close();
+        await Probe.Until(tree, () => !album.Visible, "the album closes after the missing-art check");
+        album.Open();
+        await Probe.Until(tree, () => columns.Scale.X >= .999f, "the album reopens with the mod's original portrait");
     }
 
     private static async Task CheckNativeSettings(NMainMenu menu, NCharacterSelectScreen screen,

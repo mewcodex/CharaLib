@@ -108,9 +108,14 @@ internal static class RuntimeCards
 
     private static AlbumCard Describe(CharacterModel character)
     {
-        var mod = MegaCrit.Sts2.Core.Modding.AssemblyInfo.ModForType(character.GetType(), out _);
-        return new("mod_" + character.Id.Entry, null, character, mod?.manifest?.name ?? "已安装的模组",
-            mod?.manifest?.version, mod?.manifest?.author, null, CharaLibApi.SettingsFor(character.GetType()));
+        var type = character.GetType();
+        var manifest = MegaCrit.Sts2.Core.Modding.AssemblyInfo.ModForType(type, out _)?.manifest;
+        var source = manifest?.name?.Trim();
+        if (string.IsNullOrEmpty(source)) source = manifest?.id?.Trim();
+        if (string.IsNullOrEmpty(source)) source = type.Assembly.GetName().Name;
+        return new("mod_" + character.Id.Entry, null, character,
+            source ?? CharaStyle.Local("已安装的模组", "Installed mod"),
+            manifest?.version, manifest?.author, null, CharaLibApi.SettingsFor(type));
     }
 
     private static AlbumCard DescribeArchive(InstalledCard item) =>
