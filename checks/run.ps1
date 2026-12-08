@@ -17,7 +17,8 @@ param(
     [string]$Language = 'zhs',
     [switch]$FourByThree,
     [switch]$WithoutBaseLib,
-    [switch]$ArchiveForContinue
+    [switch]$ArchiveForContinue,
+    [switch]$RepairForContinue
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,6 +26,9 @@ if ($Mode -eq 'Preview' -and (!$Render -or $Restore)) {
     throw 'Preview requires -Render and a fresh session.'
 }
 if ($Mode -eq 'Recovery' -and $Restore) { throw 'Recovery requires a fresh session.' }
+if ($RepairForContinue -and ($Mode -ne 'Png' -or $Sample -ne 'Aeonglass' -or $ArchiveForContinue)) {
+    throw 'RepairForContinue requires the Aeonglass PNG and alternate cover in a separate session.'
+}
 if ($FourByThree -and (!$Render -or $Mode -notin 'Png','Preview')) {
     throw 'FourByThree requires -Render and Png or Preview mode.'
 }
@@ -100,6 +104,7 @@ $process = Start-Process -FilePath $exe -WorkingDirectory $Runtime -ArgumentList
         CHARALIB_RECOVERY_CARD = if ($Mode -eq 'Recovery') { $role } else { $null }
         CHARALIB_WITHOUT_BASELIB = [string][int]$WithoutBaseLib.IsPresent
         CHARALIB_ARCHIVED_RUN = [string][int]$ArchiveForContinue.IsPresent
+        CHARALIB_REPAIR_RUN = [string][int]$RepairForContinue.IsPresent
     }
 try {
     if (!$process.WaitForExit($TimeoutSeconds * 1000)) { throw "Native probe timed out: $log" }

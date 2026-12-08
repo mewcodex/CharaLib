@@ -205,10 +205,9 @@ internal static class MultiplayerInvite
 [HarmonyPatch(typeof(NMainMenu), "OnContinueButtonPressed")]
 internal static class ContinueWithCharacter
 {
-    private static bool Prefix(NMainMenu __instance)
+    private static bool Prefix(NMainMenu __instance, ReadSaveResult<SerializableRun>? ____readRunSaveResult)
     {
-        var run = SaveManager.Instance.LoadRunSave().SaveData;
-        if (run == null) return true;
+        if (____readRunSaveResult is not { Success: true, SaveData: { } run }) return true;
         var missing = run.Players.Select(player => player.CharacterId).FirstOrDefault(id => !Resolve(id));
         if (missing == null) return true;
         if (!CharaDialog.AnyOpen(__instance))
@@ -242,8 +241,9 @@ internal static class MissingContinuePreview
 {
     private static void Prefix(ref ReadSaveResult<SerializableRun>? result)
     {
-        if (result?.SaveData?.Players.FirstOrDefault()?.CharacterId is { } id &&
+        if (result is { Success: true, SaveData: { } run } &&
+            run.Players.FirstOrDefault()?.CharacterId is { } id &&
             !ContinueWithCharacter.Resolve(id))
-            result = null;
+            result = new ReadSaveResult<SerializableRun>(ReadSaveStatus.ValidationFailed);
     }
 }

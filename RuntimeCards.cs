@@ -18,7 +18,8 @@ namespace CharaLib;
 internal static class RuntimeCards
 {
     private const int CoverEdgeLimit = 640;
-    private sealed record InstalledCard(string Id, string Digest, bool Hidden = false, string? Filename = null);
+    private sealed record InstalledCard(string Id, string Digest, bool Hidden = false, string? Filename = null,
+        string? ContentDigest = null);
     internal sealed record AlbumCard(string Id, string? Digest, CharacterModel? Model,
         string Source, string? Version, string? Author, string? Description, Action<Control>? Settings,
         CharacterRegistration? Registration = null)
@@ -169,36 +170,32 @@ internal static class RuntimeCards
             throw new InvalidOperationException("本次游戏的角色初始化已中断。请重启后再导入。");
         using var lease = LockLibraryForWrite();
         var library = _library!;
+        var contentDigest = card.GetContentDigest();
         var existing = Loaded.GetValueOrDefault(card.Id);
         var installed = library.FirstOrDefault(item => item.Id.Equals(card.Id, StringComparison.OrdinalIgnoreCase));
-        if (existing != null && existing.Digest != card.Digest)
-        {
-            if (!File.Exists(PackPath(existing.Digest!)) || !CharacterCard.Read(PackPath(existing.Digest!)).SameContent(card))
-                throw new InvalidOperationException("本进程正在使用这个角色的另一个版本。");
-            StorePackage(card);
-            PersistLibrary(ReplaceEntry(library, installed, card));
-            Loaded[card.Id] = existing with { Digest = card.Digest, Source = card.Filename, Description = card.Metadata.Description };
-            ClearModelCaches();
-            return existing.Model!;
-        }
+        if (installed != null && installed.Digest != card.Digest && installed.ContentDigest != contentDigest)
+            throw new InvalidOperationException(CharaStyle.Local(
+                "已收藏该角色的另一份代码或资源。请使用原版角色包恢复存档。",
+                "The album has different code or assets for this character. Use the original character package to restore its saves."));
+
         if (existing != null)
         {
-            // Repair a missing or changed copy without executing this character twice.
             StorePackage(card);
-            if (installed is not { Hidden: false })
+            if (installed == null || installed.Hidden || installed.Digest != card.Digest ||
+                installed.ContentDigest != contentDigest)
             {
-                PersistLibrary(ReplaceEntry(library, installed, card));
+                PersistLibrary(ReplaceEntry(library, installed, card, contentDigest));
+                Loaded[card.Id] = existing with { Digest = card.Digest, Source = card.Filename,
+                    Description = card.Metadata.Description };
                 ClearModelCaches();
             }
             return existing.Model!;
         }
-        if (installed != null && installed.Digest != card.Digest)
-            throw new InvalidOperationException("已收藏该角色的另一个版本。当前版本按原包继续存档。");
 
         CheckPreconditions(card);
         StorePackage(card);
         return Activate(card, explicitRetry: true,
-            commit: () => PersistLibrary(ReplaceEntry(library, installed, card)));
+            commit: () => PersistLibrary(ReplaceEntry(library, installed, card, contentDigest)));
     }
 
     internal static void Restore()
@@ -246,8 +243,10 @@ internal static class RuntimeCards
             Log.Error($"[CharaLib] {error}");
             return;
         }
-        foreach (var item in cards)
+        List<InstalledCard>? upgraded = null;
+        for (var index = 0; index < cards.Count; index++)
         {
+            var item = cards[index];
             try
             {
                 if (File.Exists(ActivationMarker(item.Digest)))
@@ -255,18 +254,48 @@ internal static class RuntimeCards
                     CardRestoreErrors[item.Id] = $"{item.Filename ?? item.Id} 上次加载未完成，已跳过。可重新信任原角色卡来重试。";
                     continue;
                 }
-                var card = CharacterCard.Read(PackPath(item.Digest));
+                CharacterCard card;
+                try
+                {
+                    card = CharacterCard.Read(PackPath(item.Digest));
+                }
+                catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    var message = item.ContentDigest == null
+                        ? CharaStyle.Local("找不到收藏中的 PNG，请重新导入原始文件。",
+                            "The saved PNG is missing. Import the original file again.")
+                        : CharaStyle.Local("找不到收藏中的 PNG。可以重新导入原文件，也可以使用相同角色内容的另一版封面。",
+                            "The saved PNG is missing. Import the original file or another cover with the same character content.");
+                    CardRestoreErrors[item.Id] = $"{item.Filename ?? item.Id}: {message}";
+                    Log.Warn($"[CharaLib] Missing PNG for {item.Id}: {error.Message}");
+                    continue;
+                }
                 if (card.Id != item.Id || card.Digest != item.Digest)
                     throw new InvalidDataException("收藏的角色卡已被修改。");
                 CheckPreconditions(card);
+                var contentDigest = _libraryUnreadable ? null : card.GetContentDigest();
                 Activate(card with { Filename = item.Filename ?? item.Id + ".png" });
+                if (contentDigest != null && item.ContentDigest != contentDigest)
+                {
+                    upgraded ??= [.. cards];
+                    upgraded[index] = item with { ContentDigest = contentDigest };
+                }
             }
             catch (Exception error)
             {
-                CardRestoreErrors[item.Id] = $"{item.Id}：{error.GetBaseException().Message}";
+                CardRestoreErrors[item.Id] = $"{item.Filename ?? item.Id}: {error.GetBaseException().Message}";
                 Log.Error($"[CharaLib] Restore failed for {item.Id}: {error}");
                 if (NeedsRestart) break;
             }
+        }
+        if (upgraded == null) return;
+        try
+        {
+            PersistLibrary(upgraded);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"[CharaLib] Could not record character content digests: {error.GetBaseException().Message}");
         }
     }
 
@@ -316,9 +345,10 @@ internal static class RuntimeCards
         }
     }
 
-    private static List<InstalledCard> ReplaceEntry(List<InstalledCard> library, InstalledCard? existing, CharacterCard card)
+    private static List<InstalledCard> ReplaceEntry(List<InstalledCard> library, InstalledCard? existing,
+        CharacterCard card, string contentDigest)
     {
-        var replacement = new InstalledCard(card.Id, card.Digest, Filename: card.Filename);
+        var replacement = new InstalledCard(card.Id, card.Digest, Filename: card.Filename, ContentDigest: contentDigest);
         return existing == null ? library.Append(replacement).ToList()
             : library.Select(item => item == existing ? replacement : item).ToList();
     }

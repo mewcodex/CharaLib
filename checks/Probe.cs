@@ -49,11 +49,13 @@ public static class Probe
             }
             var card = CharacterCard.Read(file!);
             var archivedRun = System.Environment.GetEnvironmentVariable("CHARALIB_ARCHIVED_RUN") == "1";
+            var repairRun = System.Environment.GetEnvironmentVariable("CHARALIB_REPAIR_RUN") == "1";
             if (System.Environment.GetEnvironmentVariable("CHARALIB_WITHOUT_BASELIB") == "1")
                 Check(ModManager.GetLoadedMods().All(mod => mod.manifest?.id != "BaseLib"),
                     "CharaLib and this PNG run without BaseLib");
             if (System.Environment.GetEnvironmentVariable("CHARACTER_CARD_TEST_RESTORE") == "1")
             {
+                if (repairRun) RepairMissingCard(__instance, card, file!);
                 var entry = RuntimeCards.Album.Single(entry => entry.Id == card.Id);
                 var restored = entry.Character!;
                 if (archivedRun) Check(RuntimeCards.IsHidden(entry), "the saved character remains archived at startup");
@@ -335,6 +337,12 @@ public static class Probe
                 RuntimeCards.SetHidden(RuntimeCards.CardFor(character)!, true);
                 Check(RuntimeCards.IsHidden(RuntimeCards.CardFor(character)!), "archive marker written for the saved role");
             }
+            if (repairRun)
+            {
+                var stored = ProjectSettings.GlobalizePath($"user://character-cards/{card.Digest}/character.png");
+                Check(File.Exists(stored), "the original cover is in the disposable test collection");
+                File.Delete(stored);
+            }
             Log.Info($"CHARACTER_CARD_IMPORT PASS {card.Id}");
             tree.Quit();
         }
@@ -343,6 +351,42 @@ public static class Probe
             Log.Error($"CHARACTER_CARD FAIL {error}");
             tree.Quit(1);
         }
+    }
+
+    private static void RepairMissingCard(NMainMenu menu, CharacterCard card, string file)
+    {
+        Check(RuntimeCards.RestoreErrors.Count == 1 && !RuntimeCards.HasImports && menu.ContinueRunInfo.HasResult,
+            "the missing card leaves the saved-run preview in its error state");
+        Check(RuntimeCards.RestoreErrors[0].Contains(CharaStyle.Local("另一版封面", "another cover"), StringComparison.Ordinal),
+            "the missing PNG message describes the alternate cover recovery");
+        var save = Directory.GetFiles(ProjectSettings.GlobalizePath("user://"), "current_run.save",
+            SearchOption.AllDirectories).Single();
+        var originalSave = File.ReadAllBytes(save);
+        menu.GetNode<CharaDialog>("CharacterCardRestore").Dismiss();
+        AccessTools.DeclaredMethod(typeof(NMainMenu), "OnContinueButtonPressed").Invoke(menu, [null]);
+        Check(menu.GetNodeOrNull<CharaDialog>("CharacterCardContinue") != null && !RunManager.Instance.IsInProgress,
+            "the native Continue button explains the missing role before attempting to load the run");
+        menu.GetNode<CharaDialog>("CharacterCardContinue").Dismiss();
+
+        var alternative = CharacterCard.Read(Path.Combine(Path.GetDirectoryName(file)!, "Aeonglass-Tag.png"));
+        var changed = alternative with { Metadata = alternative.Metadata with
+            { SynchronousRunPreload = !alternative.Metadata.SynchronousRunPreload } };
+        var rejected = false;
+        try
+        {
+            MainMenu.Import(menu, changed);
+        }
+        catch (InvalidOperationException)
+        {
+            rejected = true;
+        }
+        Check(rejected && !RuntimeCards.HasImports && alternative.Digest != card.Digest,
+            "repair cannot replace the saved role with different execution metadata");
+        MainMenu.Import(menu, alternative);
+        Check(RuntimeCards.RestoreErrors.Count == 0 &&
+            RuntimeCards.Album.Single(entry => entry.Id == card.Id).Digest == alternative.Digest &&
+            File.ReadAllBytes(save).AsSpan().SequenceEqual(originalSave),
+            "the alternate cover repairs the original role and leaves the run save byte-for-byte intact");
     }
 
     private static void BuildProbeSettings(Control container)

@@ -112,10 +112,24 @@ internal sealed partial record CharacterCard(
             Convert.ToHexString(SHA256.HashData(png)).ToLowerInvariant(), filename);
     }
 
-    internal bool SameContent(CharacterCard other) =>
-        (Metadata with { Description = null }) == (other.Metadata with { Description = null }) &&
-        ManifestData.AsSpan().SequenceEqual(other.ManifestData) && Dll.AsSpan().SequenceEqual(other.Dll) &&
-        (Pck == null) == (other.Pck == null) && Pck.AsSpan().SequenceEqual(other.Pck);
+    // The cover and album description can change without changing the character.
+    internal string GetContentDigest()
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        Append(JsonSerializer.SerializeToUtf8Bytes(Metadata with { Description = null }, Json));
+        Append(ManifestData);
+        Append(Dll);
+        Append(Pck ?? []);
+        return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
+
+        void Append(ReadOnlySpan<byte> data)
+        {
+            Span<byte> length = stackalloc byte[sizeof(int)];
+            BinaryPrimitives.WriteInt32LittleEndian(length, data.Length);
+            hash.AppendData(length);
+            hash.AppendData(data);
+        }
+    }
 
     internal static byte[] ReadCover(string path)
     {
