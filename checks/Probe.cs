@@ -320,10 +320,13 @@ public static class Probe
             ((Button)album.FindChild("AlbumCard_" + card.Id, true, false)!).EmitSignal(BaseButton.SignalName.Pressed);
             archive.EmitSignal(BaseButton.SignalName.Pressed);
             Check(ModelDb.AllCharacters.Contains(character), "restoring a removed card makes its character selectable again");
-            if (card.Id == "AeonglassMod" && File.Exists(Path.Combine(Path.GetDirectoryName(file)!, "Aeonglass-Tag.png")))
+            var alternateCoverName = string.Equals(card.Filename, "Aeonglass-Tag.png", StringComparison.OrdinalIgnoreCase)
+                ? "Aeonglass.png" : "Aeonglass-Tag.png";
+            var alternateCoverPath = Path.Combine(Path.GetDirectoryName(file)!, alternateCoverName);
+            if (card.Id == "AeonglassMod" && File.Exists(alternateCoverPath))
             {
                 var oldCover = CoverTextureId();
-                var alternative = CharacterCard.Read(Path.Combine(Path.GetDirectoryName(file)!, "Aeonglass-Tag.png"));
+                var alternative = CharacterCard.Read(alternateCoverPath);
                 Check(ReferenceEquals(RuntimeCards.Import(alternative), character) &&
                     RuntimeCards.CardFor(character)?.Digest == alternative.Digest, "alternate PNG layout updates the cover without registering the model again");
                 album.Synchronize(character);

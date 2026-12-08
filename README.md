@@ -91,6 +91,18 @@ SDK 示例通过 BaseLib 的 `PlaceholderCharacterModel` 提供测试用的角�
 - `--after-models Example.Bootstrap.RegisterAfterLoad` 指向包内无参数、非泛型的静态 `void` 方法，在模型和语言表就绪后调用。游戏在信任确认前检查程序集里的方法声明。永世沙漏用此入口补本地化。
 - `--synchronous-run-preload` 为使用复杂场景的角色顺序预加载开局资源。永世沙漏已启用此选项。
 
+### 本地适配样例
+
+三张样卡覆盖了不同的角色机制。探针会在原生选人界面导入角色卡，从专属卡池生成战斗奖励，再用实际战斗和续局检查角色行为。
+
+| 样卡 | 实测机制 |
+| --- | --- |
+| 数学家 `Mathematician` | 初始遗物生成序列，Trial Division 移除符合条件的因数并结算伤害。 |
+| `ConceptGeneration` | 作者的 Harmony 补丁加载，Appointment 保持抽牌堆顺序并消耗所选卡牌上方的牌，Universe 施加自定义能力。 |
+| 永世沙漏 `Aeonglass` | 战斗加载 Spine 资源，提前与延后改变待触发效果的时点，自定义牌组字段在续局后保留。 |
+
+在三个模组均有本地构建产物的工作区，运行 `./build.ps1 -Samples` 可生成公测版样卡，输出到 `dist/cards`。永世沙漏另有同角色的 B 版封面样卡 `Aeonglass-Tag.png`。样卡使用各模组清单声明的依赖。[样卡构建脚本](https://github.com/mewcodex/CharaLib/blob/main/tools/samples.py)
+
 ## 构建
 
 ```powershell
