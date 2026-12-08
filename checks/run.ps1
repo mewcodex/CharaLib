@@ -8,7 +8,7 @@ param(
     [switch]$Restore,
     [switch]$Render,
     [switch]$AllCards,
-    [ValidateSet('Png','Sdk','Preview','Recovery','Unsupported')]
+    [ValidateSet('Png','Sdk','Preview','Recovery','Unsupported','Archive','ArchiveDependency')]
     [string]$Mode = 'Png',
     [switch]$SmallWindow,
     [ValidateRange(30, 300)]
@@ -46,6 +46,8 @@ $albumCheck = switch ($Mode) {
     Sdk { if ($Restore) { 'resume' } else { 'sdk' } }
     Preview { 'preview' }
     Unsupported { 'unsupported' }
+    Archive { 'archive' }
+    ArchiveDependency { 'archive-dependency' }
 }
 $size = if ($FourByThree) { @{X=1280;Y=960} } elseif ($Mode -eq 'Preview' -and !$SmallWindow) {
     @{X=1920;Y=1080}

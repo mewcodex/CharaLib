@@ -57,12 +57,24 @@ public static class Probe
             {
                 if (repairRun) RepairMissingCard(__instance, card, file!);
                 var entry = RuntimeCards.Album.Single(entry => entry.Id == card.Id);
-                var restored = entry.Character!;
-                if (archivedRun) Check(RuntimeCards.IsHidden(entry), "the saved character remains archived at startup");
                 var save = SaveManager.Instance.LoadRunSave().SaveData ?? throw new Exception("Run save missing");
+                if (archivedRun)
+                {
+                    Check(RuntimeCards.IsHidden(entry) && entry.Character == null && !RuntimeCards.HasHotModels,
+                        "an archived character stays cold even when its save is visible");
+                    AccessTools.DeclaredMethod(typeof(NMainMenu), "OnContinueButtonPressed").Invoke(__instance, [null]);
+                    await Until(tree, () => NGame.Instance?.CurrentRunNode != null &&
+                        RunManager.Instance.DebugOnlyGetState()?.Players.FirstOrDefault()?.Character.Id == save.Players[0].CharacterId,
+                        "the native Continue action warms the archived character and opens the saved run");
+                    entry = RuntimeCards.Album.Single(entry => entry.Id == card.Id);
+                }
+                else
+                {
+                    var continuation = AccessTools.DeclaredMethod(typeof(NMainMenu), "OnContinueButtonPressedAsync");
+                    await (Task)continuation.Invoke(__instance, null)!;
+                }
+                var restored = entry.Character!;
                 Check(save.Players[0].CharacterId == restored.Id, "save resolved the imported character from the trusted PNG");
-                var continuation = AccessTools.DeclaredMethod(typeof(NMainMenu), "OnContinueButtonPressedAsync");
-                await (Task)continuation.Invoke(__instance, null)!;
                 var state = RunManager.Instance.DebugOnlyGetState()!;
                 Check(ReferenceEquals(state.Players[0].Character, restored) && state.Players[0].Deck.Cards.Count > 0,
                     "native Continue restored the character and deck");

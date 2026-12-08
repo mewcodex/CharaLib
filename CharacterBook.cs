@@ -183,8 +183,8 @@ internal sealed class CharacterBook : ColorRect
             }
             """
     };
-    private readonly Dictionary<ModelId, (string VersionKey, Texture2D Texture)> _covers = new();
-    private readonly Dictionary<ModelId, Button> _tiles = new();
+    private readonly Dictionary<string, (string VersionKey, Texture2D Texture)> _covers = new();
+    private readonly Dictionary<string, Button> _tiles = new();
     private readonly Dictionary<Control, FocusModeEnum> _savedFocusModes = [];
     private readonly List<(TextureRect Native, TextureRect Preview)> _liveCovers = [];
     private RuntimeCards.AlbumCard? _current;
@@ -509,7 +509,7 @@ internal sealed class CharacterBook : ColorRect
 
     private void FocusCurrentTile()
     {
-        var focused = _current == null ? _import : _tiles.GetValueOrDefault(_current.ModelId) ?? _import;
+        var focused = _current == null ? _import : _tiles.GetValueOrDefault(_current.Id) ?? _import;
         CharaStyle.Focus(focused);
     }
 
@@ -737,7 +737,7 @@ internal sealed class CharacterBook : ColorRect
             SafeTitle(card).Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
             card.Source.Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToArray();
         var pages = Math.Max(1, (matches.Length + CardsPerPage - 1) / CardsPerPage);
-        if (revealCurrent && Array.FindIndex(matches, card => card.ModelId == _current?.ModelId) is >= 0 and var index)
+        if (revealCurrent && Array.FindIndex(matches, card => card.Id == _current?.Id) is >= 0 and var index)
             _page = index / CardsPerPage;
         _page = Math.Clamp(_page, 0, pages - 1);
         _roleSearch.Visible = visible.Length > 6 || query.Length != 0;
@@ -746,7 +746,7 @@ internal sealed class CharacterBook : ColorRect
         _previousPage.Disabled = _page == 0;
         _nextPage.Disabled = _page == pages - 1;
         var cards = matches.Skip(_page * CardsPerPage).Take(CardsPerPage).ToArray();
-        _current = cards.FirstOrDefault(card => card.ModelId == _current?.ModelId) ?? cards.FirstOrDefault();
+        _current = cards.FirstOrDefault(card => card.Id == _current?.Id) ?? cards.FirstOrDefault();
         var count = catalogue.Count(card => !RuntimeCards.IsHidden(card));
         _status.Text = Local($"{count} 张角色卡", count == 1 ? "1 card" : $"{count} cards");
         _showHidden.Visible = catalogue.Any(RuntimeCards.IsHidden);
@@ -755,7 +755,7 @@ internal sealed class CharacterBook : ColorRect
             ? Local("卡册里还没有角色。导入一张 PNG，或启用带独立角色的模组。",
                 "Your album is empty. Import a PNG or enable a character mod.")
             : Local("没有找到匹配的角色。", "No characters match your search.");
-        var currentKeys = cards.DistinctBy(card => card.ModelId).ToDictionary(card => card.ModelId, card => card.Digest);
+        var currentKeys = cards.DistinctBy(card => card.Id).ToDictionary(card => card.Id, card => card.Digest);
         foreach (var (id, cover) in _covers.ToArray())
             if (!currentKeys.TryGetValue(id, out var digest) || digest != null && digest != cover.VersionKey)
                 _covers.Remove(id);
@@ -777,7 +777,7 @@ internal sealed class CharacterBook : ColorRect
                 UpdateSelection();
             };
             _cards.AddChild(tile);
-            _tiles[card.ModelId] = tile;
+            _tiles[card.Id] = tile;
             try { RenderCover(tile, card); }
             catch (Exception error)
             {
@@ -833,9 +833,9 @@ internal sealed class CharacterBook : ColorRect
     private void RenderCover(Button tile, RuntimeCards.AlbumCard card)
     {
         var key = card.Digest ?? card.Id + (card.Character == null ? "/preview" : "/loaded");
-        var image = _covers.TryGetValue(card.ModelId, out var cached) && cached.VersionKey == key
+        var image = _covers.TryGetValue(card.Id, out var cached) && cached.VersionKey == key
             ? cached.Texture : RuntimeCards.Cover(card);
-        if (image != null) _covers[card.ModelId] = (key, image);
+        if (image != null) _covers[card.Id] = (key, image);
         var useDefault = card.Digest == null && (card.Registration?.Cover == null || image == null);
         var art = new Control { MouseFilter = MouseFilterEnum.Ignore, ClipContents = true };
         tile.AddChild(art);
@@ -1021,7 +1021,7 @@ internal sealed class CharacterBook : ColorRect
     {
         foreach (var (id, tile) in _tiles)
         {
-            var selected = id == _current?.ModelId;
+            var selected = id == _current?.Id;
             var style = Plate(Surface, selected ? Gold : Border, ControlRadius);
             if (selected) style.SetBorderWidthAll(3);
             tile.AddThemeStyleboxOverride("normal", style);
@@ -1049,7 +1049,9 @@ internal sealed class CharacterBook : ColorRect
         var role = _current?.Character;
         var collection = PoolCards();
         _characterName.Text = _current == null ? Local("角色详情", "Character details") : SafeTitle(_current);
-        _stats.Text = role == null ? (_current == null ? "" : Local("选用后加载角色和卡池", "Character loads on selection")) :
+        _stats.Text = role == null ? (_current == null ? "" : hidden
+            ? Local("放回卡册后可查看卡池", "Restore this card to view its card pool")
+            : Local("选用后加载角色和卡池", "Character loads on selection")) :
             Local($"生命 {role.StartingHp}/{role.StartingHp}      卡牌 {collection.Length} 张",
                 $"{role.StartingHp}/{role.StartingHp} HP      {collection.Length} cards");
         var description = role == null ? "" : new LocString("characters", role.CharacterSelectDesc).GetFormattedText();
@@ -1101,15 +1103,17 @@ internal sealed class CharacterBook : ColorRect
         if (_current?.CanArchive != true) return;
         try
         {
-            RuntimeCards.SetHidden(_current, !RuntimeCards.IsHidden(_current));
-            Synchronize();
+            var restored = RuntimeCards.SetHidden(_current, !RuntimeCards.IsHidden(_current));
+            if (restored != null && NGame.Instance?.MainMenu is { } menu)
+                MainMenu.RefreshAfterImport(menu, this, restored);
+            else
+                Synchronize(restored);
         }
         catch (Exception error)
         {
             Log.Error($"[CharaLib] {error}");
-            CharaDialog.Message(this, "AlbumArchiveError", Local("无法更新卡册", "Couldn't update the album"),
-                Local("卡册设置未能保存。请检查存档目录是否可写后重试。",
-                    "The album settings couldn't be saved. Check the save directory permissions and try again."));
+            if (NGame.Instance?.MainMenu is { } menu) menu.RefreshButtons();
+            CharaDialog.Message(this, "AlbumArchiveError", Local("无法更新卡册", "Couldn't update the album"), error.Message);
         }
     }
 

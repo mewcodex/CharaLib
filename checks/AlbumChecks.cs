@@ -57,6 +57,47 @@ internal static class AlbumChecks
             Log.Info("CHARALIB_ALBUM PASS resume");
             return;
         }
+        if (mode == "archive")
+        {
+            var card = RuntimeCards.Album.Single(entry => entry.Id == "AeonglassMod");
+            var multiplayer = menu.GetNode<NMainMenuTextButton>("MainMenuTextButtons/MultiplayerButton");
+            Probe.Check(card.Character == null && RuntimeCards.IsHidden(card) && !RuntimeCards.HasHotModels &&
+                        ModManager.GetLoadedMods().All(mod => mod.manifest?.id != card.Id),
+                "an unused archived PNG is still in the album without loading its assembly");
+            Probe.Check(multiplayer.IsEnabled, "an unused archive does not disable the native multiplayer button");
+            var selector = menu.SubmenuStack.GetSubmenuType<NCharacterSelectScreen>();
+            selector.InitializeSingleplayer();
+            menu.SubmenuStack.Push(selector);
+            var book = CharacterBook.Find(selector)!;
+            book.EntryButton.EmitSignal(BaseButton.SignalName.Pressed);
+            await Probe.Until(tree, () => book.IsOpen, "archive album opens");
+            ((CheckButton)book.FindChild("ShowArchivedCards", true, false)!).ButtonPressed = true;
+            Press(book, "AlbumCard_" + card.Id);
+            var tile = book.FindChild("AlbumCard_" + card.Id, true, false)!;
+            Probe.Check(tile.GetChildren().SelectMany(child => child.GetChildren()).OfType<TextureRect>()
+                    .Any(cover => cover.Texture != null) &&
+                !RuntimeCards.HasHotModels, "browsing the archived cover needs no character code");
+            Press(book, "ArchiveCharacterCard");
+            var restored = RuntimeCards.Album.Single(entry => entry.Id == card.Id);
+            Probe.Check(!RuntimeCards.IsHidden(restored) && restored.Character != null && !multiplayer.IsEnabled,
+                "restoring the archived card loads it and disables multiplayer for this process");
+            Press(book, "SelectAlbumCharacter");
+            Probe.Check(Buttons(selector).Any(button => button.Character == restored.Character && button.IsSelected),
+                "the restored card is selectable through the native character screen");
+            Log.Info("CHARALIB_ALBUM PASS archive");
+            return;
+        }
+        if (mode == "archive-dependency")
+        {
+            var dependency = RuntimeCards.Album.Single(entry => entry.Id == "AeonglassMod");
+            Probe.Check(dependency.Character != null && RuntimeCards.IsHidden(dependency) &&
+                !ModelDb.AllCharacters.Contains(dependency.Character),
+                "the archived dependency warms on demand and remains hidden from character selection");
+            Probe.Check(RuntimeCards.Album.Any(entry => entry.Id != dependency.Id && entry.CanArchive && entry.Character != null) &&
+                RuntimeCards.RestoreErrors.Count == 0, "an active character restores after its archived dependency");
+            Log.Info("CHARALIB_ALBUM PASS archive-dependency");
+            return;
+        }
 
         var stack = menu.SubmenuStack;
         if (mode == "preview")

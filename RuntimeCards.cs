@@ -19,13 +19,13 @@ internal static class RuntimeCards
 {
     private const int CoverEdgeLimit = 640;
     private sealed record InstalledCard(string Id, string Digest, bool Hidden = false, string? Filename = null,
-        string? ContentDigest = null);
+        string? ContentDigest = null, string? CharacterId = null, string? DisplayName = null);
     internal sealed record AlbumCard(string Id, string? Digest, CharacterModel? Model,
         string Source, string? Version, string? Author, string? Description, Action<Control>? Settings,
-        CharacterRegistration? Registration = null)
+        CharacterRegistration? Registration = null, string? DisplayName = null)
     {
-        internal ModelId ModelId => Model?.Id ?? ModelDb.GetId(Registration!.CharacterType);
-        internal CharacterModel? Character => Model ?? RegisteredCharacters.LoadedCharacter(ModelId);
+        internal ModelId ModelId => Model?.Id ?? (Registration == null ? ModelId.none : ModelDb.GetId(Registration.CharacterType));
+        internal CharacterModel? Character => Model ?? (Registration == null ? null : RegisteredCharacters.LoadedCharacter(ModelId));
         internal string Title
         {
             get
@@ -39,7 +39,7 @@ internal static class RuntimeCards
                 {
                     Log.Warn($"[CharaLib] Title for {Id}: {error.GetBaseException().Message}");
                 }
-                return Registration?.Title ?? (CanArchive ? Id : Source);
+                return Registration?.Title ?? DisplayName ?? (CanArchive ? Id : Source);
             }
         }
         internal bool CanArchive => Digest != null;
@@ -65,6 +65,9 @@ internal static class RuntimeCards
         .Where(card => !IsHidden(card) || ArchivedCharactersInUse.Contains(card.ModelId)).Select(entry => entry.Model!)
         .Concat(_initializingCharacter is { } initializing ? [initializing] : []);
     internal static IEnumerable<AlbumCard> Album => Loaded.Values
+        .Concat((_library ?? []).Where(item => item.Hidden && !Loaded.ContainsKey(item.Id))
+            .Select(item => new AlbumCard(item.Id, item.Digest, null, item.Filename ?? item.Id + ".png",
+                null, null, null, null, DisplayName: item.DisplayName)))
         .Concat(RegisteredCharacters.Definitions.Select(Describe))
         .Concat(ModelDb.AllCharacters.Where(character => character.GetType().Assembly != typeof(ModelDb).Assembly &&
             RegisteredCharacters.DefinitionFor(character.Id) == null &&
@@ -119,6 +122,36 @@ internal static class RuntimeCards
             ClearModelCaches();
     }
 
+    internal static bool MayHaveArchivedCharacter(ModelId id) => ArchivedCandidates(id).Any();
+
+    internal static void RestoreArchivedCharacter(ModelId id)
+    {
+        var candidates = ArchivedCandidates(id).ToArray();
+        if (candidates.Length == 0) return;
+        using var lease = _libraryUnreadable ? LockLibrary() : LockLibraryForWrite();
+        foreach (var item in candidates)
+        {
+            try
+            {
+                if (RestoreStored(item).Id == id) return;
+            }
+            catch (Exception error)
+            {
+                RecordRestoreError(item, error);
+                if (NeedsRestart) return;
+            }
+        }
+    }
+
+    private static IEnumerable<InstalledCard> ArchivedCandidates(ModelId id)
+    {
+        var savedId = id.ToString();
+        // Records written before the character ID was stored can only be matched after loading.
+        var archived = (_library ?? []).Where(item => item.Hidden && !Loaded.ContainsKey(item.Id));
+        var matches = archived.Where(item => item.CharacterId == savedId).ToArray();
+        return matches.Length > 0 ? matches : archived.Where(item => item.CharacterId == null);
+    }
+
     internal static void ClearArchiveResume()
     {
         if (ArchivedCharactersInUse.Count == 0) return;
@@ -126,13 +159,17 @@ internal static class RuntimeCards
         ClearModelCaches();
     }
 
-    internal static void SetHidden(AlbumCard card, bool hidden)
+    internal static CharacterModel? SetHidden(AlbumCard card, bool hidden)
     {
         using var lease = LockLibraryForWrite();
-        if (!_library!.Any(item => item.Digest == card.Digest))
-            throw new InvalidOperationException("这张角色卡已不在收藏记录中。");
-        PersistLibrary(_library!.Select(item => item.Digest == card.Digest ? item with { Hidden = hidden } : item).ToList());
+        var item = _library!.FirstOrDefault(item => item.Digest == card.Digest) ??
+            throw new InvalidOperationException(CharaStyle.Local("这张角色卡已不在收藏记录中。",
+                "This character card is no longer in the collection."));
+        if (!hidden && !Loaded.ContainsKey(item.Id))
+            return RestoreStored(item, unarchive: true);
+        PersistLibrary(ReplaceEntry(item, item with { Hidden = hidden }));
         ClearModelCaches();
+        return hidden ? null : Loaded.GetValueOrDefault(item.Id)?.Model;
     }
 
     internal static Texture2D? Cover(AlbumCard card)
@@ -184,7 +221,7 @@ internal static class RuntimeCards
             if (installed == null || installed.Hidden || installed.Digest != card.Digest ||
                 installed.ContentDigest != contentDigest)
             {
-                PersistLibrary(ReplaceEntry(library, installed, card, contentDigest));
+                PersistLibrary(ReplaceEntry(installed, DescribeInstalled(card, existing.Model!, contentDigest, hidden: false)));
                 Loaded[card.Id] = existing with { Digest = card.Digest, Source = card.Filename,
                     Description = card.Metadata.Description };
                 ClearModelCaches();
@@ -195,7 +232,7 @@ internal static class RuntimeCards
         CheckPreconditions(card);
         StorePackage(card);
         return Activate(card, explicitRetry: true,
-            commit: () => PersistLibrary(ReplaceEntry(library, installed, card, contentDigest)));
+            commit: model => PersistLibrary(ReplaceEntry(installed, DescribeInstalled(card, model, contentDigest, hidden: false))));
     }
 
     internal static void Restore()
@@ -243,60 +280,71 @@ internal static class RuntimeCards
             Log.Error($"[CharaLib] {error}");
             return;
         }
-        List<InstalledCard>? upgraded = null;
-        for (var index = 0; index < cards.Count; index++)
+        foreach (var item in cards.Where(item => !item.Hidden))
         {
-            var item = cards[index];
             try
             {
-                if (File.Exists(ActivationMarker(item.Digest)))
-                {
-                    CardRestoreErrors[item.Id] = $"{item.Filename ?? item.Id} 上次加载未完成，已跳过。可重新信任原角色卡来重试。";
-                    continue;
-                }
-                CharacterCard card;
-                try
-                {
-                    card = CharacterCard.Read(PackPath(item.Digest));
-                }
-                catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
-                {
-                    var message = item.ContentDigest == null
-                        ? CharaStyle.Local("找不到收藏中的 PNG，请重新导入原始文件。",
-                            "The saved PNG is missing. Import the original file again.")
-                        : CharaStyle.Local("找不到收藏中的 PNG。可以重新导入原文件，也可以使用相同角色内容的另一版封面。",
-                            "The saved PNG is missing. Import the original file or another cover with the same character content.");
-                    CardRestoreErrors[item.Id] = $"{item.Filename ?? item.Id}: {message}";
-                    Log.Warn($"[CharaLib] Missing PNG for {item.Id}: {error.Message}");
-                    continue;
-                }
-                if (card.Id != item.Id || card.Digest != item.Digest)
-                    throw new InvalidDataException("收藏的角色卡已被修改。");
-                CheckPreconditions(card);
-                var contentDigest = _libraryUnreadable ? null : card.GetContentDigest();
-                Activate(card with { Filename = item.Filename ?? item.Id + ".png" });
-                if (contentDigest != null && item.ContentDigest != contentDigest)
-                {
-                    upgraded ??= [.. cards];
-                    upgraded[index] = item with { ContentDigest = contentDigest };
-                }
+                RestoreStored(item);
             }
             catch (Exception error)
             {
-                CardRestoreErrors[item.Id] = $"{item.Filename ?? item.Id}: {error.GetBaseException().Message}";
-                Log.Error($"[CharaLib] Restore failed for {item.Id}: {error}");
+                RecordRestoreError(item, error);
                 if (NeedsRestart) break;
             }
         }
-        if (upgraded == null) return;
+    }
+
+    private static CharacterModel RestoreStored(InstalledCard item, bool unarchive = false,
+        HashSet<string>? chain = null, CharacterCard? card = null)
+    {
+        if (Loaded.TryGetValue(item.Id, out var existing)) return existing.Model!;
+        card ??= ReadStoredCard(item);
+        CheckPreconditions(card, chain);
+        var contentDigest = _libraryUnreadable ? null : card.GetContentDigest();
+        return Activate(card, commit: model =>
+        {
+            if (contentDigest == null) return;
+            var updated = DescribeInstalled(card, model, contentDigest, item.Hidden && !unarchive);
+            if (item == updated) return;
+            try
+            {
+                PersistLibrary(ReplaceEntry(item, updated));
+            }
+            catch (Exception error) when (!unarchive && error is (IOException or UnauthorizedAccessException))
+            {
+                Log.Warn($"[CharaLib] Could not update metadata for {item.Id}: {error.GetBaseException().Message}");
+            }
+        });
+    }
+
+    private static CharacterCard ReadStoredCard(InstalledCard item)
+    {
+        if (File.Exists(ActivationMarker(item.Digest)))
+            throw new InvalidOperationException(CharaStyle.Local("上次加载未完成。请重新信任原角色卡后重试。",
+                "The previous load did not finish. Import and trust the original card again to retry."));
+        CharacterCard card;
         try
         {
-            PersistLibrary(upgraded);
+            card = CharacterCard.Read(PackPath(item.Digest));
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
-            Log.Warn($"[CharaLib] Could not record character content digests: {error.GetBaseException().Message}");
+            var message = item.ContentDigest == null
+                ? CharaStyle.Local("找不到收藏中的 PNG，请重新导入原始文件。",
+                    "The saved PNG is missing. Import the original file again.")
+                : CharaStyle.Local("找不到收藏中的 PNG。可以重新导入原文件，也可以使用相同角色内容的另一版封面。",
+                    "The saved PNG is missing. Import the original file or another cover with the same character content.");
+            throw new InvalidOperationException(message, error);
         }
+        if (card.Id != item.Id || card.Digest != item.Digest)
+            throw new InvalidDataException("收藏的角色卡已被修改。");
+        return card with { Filename = item.Filename ?? item.Id + ".png" };
+    }
+
+    private static void RecordRestoreError(InstalledCard item, Exception error)
+    {
+        CardRestoreErrors[item.Id] = $"{item.Filename ?? item.Id}: {error.Message}";
+        Log.Error($"[CharaLib] Restore failed for {item.Id}: {error}");
     }
 
     private static List<InstalledCard?> ReadLibrary()
@@ -345,13 +393,12 @@ internal static class RuntimeCards
         }
     }
 
-    private static List<InstalledCard> ReplaceEntry(List<InstalledCard> library, InstalledCard? existing,
-        CharacterCard card, string contentDigest)
-    {
-        var replacement = new InstalledCard(card.Id, card.Digest, Filename: card.Filename, ContentDigest: contentDigest);
-        return existing == null ? library.Append(replacement).ToList()
-            : library.Select(item => item == existing ? replacement : item).ToList();
-    }
+    private static InstalledCard DescribeInstalled(CharacterCard card, CharacterModel model, string contentDigest, bool hidden) =>
+        new(card.Id, card.Digest, hidden, card.Filename, contentDigest, model.Id.ToString(), card.DisplayName);
+
+    private static List<InstalledCard> ReplaceEntry(InstalledCard? existing, InstalledCard replacement) =>
+        existing == null ? _library!.Append(replacement).ToList()
+            : _library!.Select(item => item == existing ? replacement : item).ToList();
 
     private static void PersistLibrary(List<InstalledCard> library)
     {
@@ -373,7 +420,7 @@ internal static class RuntimeCards
         AtomicWrite(path, card.Png);
     }
 
-    private static void CheckPreconditions(CharacterCard card)
+    private static void CheckPreconditions(CharacterCard card, HashSet<string>? chain = null)
     {
         if (ReleaseInfoManager.Instance.ReleaseInfo?.Version?.TrimStart('v') != card.Metadata.Game)
             throw new InvalidOperationException($"角色卡需要 STS2 {card.Metadata.Game}。");
@@ -382,20 +429,43 @@ internal static class RuntimeCards
         if (Loaded.ContainsKey(card.Id) || ModManager.GetLoadedMods().Any(mod =>
             string.Equals(mod.manifest?.id, card.Id, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException($"已加载 {card.DisplayName}。导入前请关闭普通模组版并重启游戏。");
-        foreach (var dependency in card.Manifest.dependencies ?? [])
-        {
-            var loaded = ModManager.GetLoadedMods().FirstOrDefault(mod =>
-                string.Equals(mod.manifest?.id, dependency.id, StringComparison.OrdinalIgnoreCase));
-            if (loaded == null || (dependency.minVersion != null &&
-                (!SemanticVersion.TryFromString(dependency.minVersion, out var minimum) ||
-                    loaded.version == null || loaded.version.CompareTo(minimum) < 0)))
-                throw new InvalidOperationException($"请启用依赖 {dependency.id} {dependency.minVersion} 并重启游戏。");
-        }
         if (card.Pck is { } pck && !pck.AsSpan().StartsWith("GDPC"u8))
             throw new InvalidDataException("角色资源包的文件头无效。");
+        if (card.Manifest.dependencies is not { Count: > 0 } dependencies) return;
+        chain ??= new(StringComparer.OrdinalIgnoreCase);
+        if (!chain.Add(card.Id))
+            throw new InvalidOperationException($"Circular PNG character dependency: {card.Id}.");
+        try
+        {
+            foreach (var dependency in dependencies)
+            {
+                var minimum = dependency.minVersion == null ? null : SemanticVersion.FromString(dependency.minVersion);
+                var loaded = ModManager.GetLoadedMods().FirstOrDefault(mod =>
+                    string.Equals(mod.manifest?.id, dependency.id, StringComparison.OrdinalIgnoreCase));
+                if (loaded == null && _library?.FirstOrDefault(item =>
+                        item.Id.Equals(dependency.id, StringComparison.OrdinalIgnoreCase)) is { } stored)
+                {
+                    var package = ReadStoredCard(stored);
+                    if (SupportsVersion(SemanticVersion.FromString(package.Manifest.version!), minimum))
+                    {
+                        RestoreStored(stored, chain: chain, card: package);
+                        continue;
+                    }
+                }
+                if (loaded == null || !SupportsVersion(loaded.version, minimum))
+                    throw new InvalidOperationException($"请启用依赖 {dependency.id} {dependency.minVersion} 并重启游戏。");
+            }
+        }
+        finally
+        {
+            chain.Remove(card.Id);
+        }
     }
 
-    private static CharacterModel Activate(CharacterCard card, bool explicitRetry = false, Action? commit = null)
+    private static bool SupportsVersion(SemanticVersion? version, SemanticVersion? minimum) =>
+        minimum == null || version != null && version.CompareTo(minimum) >= 0;
+
+    private static CharacterModel Activate(CharacterCard card, bool explicitRetry = false, Action<CharacterModel>? commit = null)
     {
         var directory = Path.GetDirectoryName(PackPath(card.Digest))!;
         var dll = Path.Combine(directory, card.Id + ".dll");
@@ -467,7 +537,7 @@ internal static class RuntimeCards
             _ = character.StartingDeck.ToArray();
             _ = character.CardPool.AllCards.ToArray();
             // Commit trust before the newly activated role becomes selectable.
-            commit?.Invoke();
+            commit?.Invoke(character);
             Loaded.Add(card.Id, new AlbumCard(card.Id, card.Digest, character, card.Filename, card.Manifest.version!,
                 card.Manifest.author, card.Metadata.Description,
                 settings == null ? null : host => settings.Invoke(null, [host])));

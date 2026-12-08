@@ -128,10 +128,15 @@ internal static class MainMenu
         if (menu.SubmenuStack.SubmenusOpen && book == null)
             throw new InvalidOperationException("请在主菜单或打开的角色卡册导入。");
         var character = RuntimeCards.Import(card);
+        RefreshAfterImport(menu, book, character);
+        return character;
+    }
+
+    internal static void RefreshAfterImport(NMainMenu menu, CharacterBook? book, CharacterModel character)
+    {
         RefreshScreens(menu, keepSelection: book != null);
         book?.Synchronize(character);
         menu.RefreshButtons();
-        return character;
     }
 
     internal static void OpenPicker(NMainMenu menu) => menu.GetNode<CardImportFlow>("CardImportFlow").OpenPicker();
@@ -205,10 +210,21 @@ internal static class MultiplayerInvite
 [HarmonyPatch(typeof(NMainMenu), "OnContinueButtonPressed")]
 internal static class ContinueWithCharacter
 {
-    private static bool Prefix(NMainMenu __instance, ReadSaveResult<SerializableRun>? ____readRunSaveResult)
+    private static bool Prefix(NMainMenu __instance, ReadSaveResult<SerializableRun>? ____readRunSaveResult,
+        NMainMenuTextButton ____multiplayerButton)
     {
         if (____readRunSaveResult is not { Success: true, SaveData: { } run }) return true;
-        var missing = run.Players.Select(player => player.CharacterId).FirstOrDefault(id => !Resolve(id));
+        var missing = run.Players.Select(player => player.CharacterId).FirstOrDefault(id => !Resolve(id, restoreArchived: true));
+        if (RuntimeCards.HasHotModels || RuntimeCards.NeedsRestart) ____multiplayerButton.Disable();
+        if (RuntimeCards.NeedsRestart)
+        {
+            __instance.RefreshButtons();
+            if (!CharaDialog.AnyOpen(__instance))
+                CharaDialog.Message(__instance, "CharacterCardContinue",
+                    Local("角色加载中断", "Character loading interrupted"),
+                    Local("请重启游戏后再继续。原存档已保留。", "Restart the game before continuing. The existing save is preserved."));
+            return false;
+        }
         if (missing == null) return true;
         if (!CharaDialog.AnyOpen(__instance))
             CharaDialog.Message(__instance, "CharacterCardContinue", Local("缺少存档角色", "Character needed for this run"),
@@ -217,13 +233,15 @@ internal static class ContinueWithCharacter
         return false;
     }
 
-    internal static bool Resolve(ModelId? id)
+    internal static bool Resolve(ModelId? id, bool restoreArchived = false)
     {
         if (id == null) return true;
         try
         {
             if (RegisteredCharacters.DefinitionFor(id) != null && RegisteredCharacters.Active?.Id != id)
                 RegisteredCharacters.Activate(id);
+            if (restoreArchived && ModelDb.GetByIdOrNull<CharacterModel>(id) == null)
+                RuntimeCards.RestoreArchivedCharacter(id);
             if (ModelDb.GetByIdOrNull<CharacterModel>(id) == null) return false;
             RuntimeCards.IncludeArchivedCharacterForResume(id);
             return true;
@@ -244,6 +262,8 @@ internal static class MissingContinuePreview
         if (result is { Success: true, SaveData: { } run } &&
             run.Players.FirstOrDefault()?.CharacterId is { } id &&
             !ContinueWithCharacter.Resolve(id))
-            result = new ReadSaveResult<SerializableRun>(ReadSaveStatus.ValidationFailed);
+            result = RuntimeCards.MayHaveArchivedCharacter(id)
+                ? null // An archived role may still be available when the player chooses Continue.
+                : new ReadSaveResult<SerializableRun>(ReadSaveStatus.ValidationFailed);
     }
 }
