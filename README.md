@@ -80,7 +80,7 @@ CharaLibApi.Register(new CharacterRegistration(
 
 - `--settings-entry Example.Bootstrap.BuildSettings` 指向包内的 `static void BuildSettings(Godot.Control host)`。CharaLib 传入一个纵向容器，作者可添加 Godot 控件，通过自己的逻辑读写设置。
 - `--description "角色简介"` 提供卡册详情文案。默认读取角色本地化。
-- `--after-models Example.Bootstrap.RegisterAfterLoad` 指向包内无参数的静态 `void` 方法，在模型和语言表就绪后调用。永世沙漏用此入口补本地化。
+- `--after-models Example.Bootstrap.RegisterAfterLoad` 指向包内无参数、非泛型的静态 `void` 方法，在模型和语言表就绪后调用。游戏在信任确认前检查程序集里的方法声明。永世沙漏用此入口补本地化。
 - `--synchronous-run-preload` 为使用复杂场景的角色顺序预加载开局资源。永世沙漏已启用此选项。
 
 ## 构建

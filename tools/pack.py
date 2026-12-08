@@ -173,6 +173,10 @@ def pack(manifest: Path, cover: bytes, destination: Path, character: str, after_
     _check_manifest(manifest_data, game)
     if not character.strip():
         raise ValueError("Provide the full name of the character's CharacterModel class.")
+    if after_models and after_models.strip():
+        owner, separator, method = after_models.rpartition(".")
+        if not separator or not owner.strip() or not method.strip():
+            raise ValueError("--after-models needs a qualified method name such as Example.Bootstrap.AfterLoad.")
     files = {"mod.dll": manifest.with_suffix(".dll")}
     if manifest_data.get("has_pck"):
         files["assets.pck"] = manifest.with_suffix(".pck")

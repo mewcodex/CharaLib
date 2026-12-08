@@ -58,6 +58,21 @@ public static class Probe
                 __instance.GetNode<CharaDialog>("CharacterCardResult").Dismiss();
                 await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
             }
+            if (System.Environment.GetEnvironmentVariable("CHARALIB_INVALID_CALLBACK_CARD") is { } invalidCallback)
+            {
+                Check(__instance.GetNode<CardImportFlow>("CardImportFlow").HandleDrop([invalidCallback]),
+                    "the main menu reads a card with an invalid initialization method");
+                await Until(tree, () => __instance.GetNodeOrNull<CharaDialog>("CharacterCardResult")?.Visible == true ||
+                    __instance.GetNodeOrNull<CharaDialog>("CharacterCardTrust")?.Visible == true,
+                    "the initialization method check finishes");
+                var error = __instance.GetNodeOrNull<CharaDialog>("CharacterCardResult");
+                Check(error is { Visible: true } && __instance.GetNodeOrNull<CharaDialog>("CharacterCardTrust") == null &&
+                    error.Content.GetChildren().OfType<Label>().Any(label => label.Text.Contains("--after-models")) &&
+                    !RuntimeCards.HasHotModels && !RuntimeCards.NeedsRestart,
+                    "an invalid --after-models entry is rejected before trust without changing the running game");
+                error!.Dismiss();
+                await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            }
             var card = CharacterCard.Read(file!);
             var archivedRun = System.Environment.GetEnvironmentVariable("CHARALIB_ARCHIVED_RUN") == "1";
             var repairRun = System.Environment.GetEnvironmentVariable("CHARALIB_REPAIR_RUN") == "1";

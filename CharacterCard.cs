@@ -108,7 +108,7 @@ internal sealed partial record CharacterCard(
             throw new InvalidDataException("角色模组的依赖清单无效。请联系作者更新。");
 
         var dll = ReadEntry(zip, "mod.dll", MaxSize);
-        CheckManagedAssembly(dll, metadata.CharacterType);
+        CheckManagedAssembly(dll, metadata);
         var pck = manifest.hasPck ? ReadEntry(zip, "assets.pck", MaxSize) : null;
         if (pck != null && !pck.AsSpan().StartsWith("GDPC"u8))
             throw new InvalidDataException("角色资源包不是有效的 Godot PCK 文件。");
@@ -294,7 +294,7 @@ internal sealed partial record CharacterCard(
         throw new InvalidDataException("角色卡的压缩包文件清单损坏或使用了不支持的格式。");
     }
 
-    private static void CheckManagedAssembly(byte[] dll, string characterType)
+    private static void CheckManagedAssembly(byte[] dll, CardMetadata card)
     {
         const string message = "角色卡内的 DLL 不是有效的 .NET 模组程序集。";
         try
@@ -306,22 +306,68 @@ internal sealed partial record CharacterCard(
             if (!metadata.IsAssembly)
                 throw new InvalidDataException(message);
 
-            var leaf = characterType[(Math.Max(characterType.LastIndexOf('.'), characterType.LastIndexOf('+')) + 1)..];
-            foreach (var handle in metadata.TypeDefinitions)
-            {
-                var type = metadata.GetTypeDefinition(handle);
-                if (!metadata.StringComparer.Equals(type.Name, leaf) || GetTypeName(metadata, handle) != characterType)
-                    continue;
-                if ((type.Attributes & TypeAttributes.Abstract) != 0 || type.GetGenericParameters().Count != 0)
-                    throw new InvalidDataException("角色卡必须指向可实例化的角色类。请联系作者重新打包。");
-                return;
-            }
-            throw new InvalidDataException("角色卡指定的角色类不在包内 DLL 中。请联系作者重新打包。");
+            var character = FindType(metadata, card.CharacterType);
+            if (character.IsNil)
+                throw new InvalidDataException("角色卡指定的角色类不在包内 DLL 中。请联系作者重新打包。");
+            var type = metadata.GetTypeDefinition(character);
+            if ((type.Attributes & TypeAttributes.Abstract) != 0 || type.GetGenericParameters().Count != 0)
+                throw new InvalidDataException("角色卡必须指向可实例化的角色类。请联系作者重新打包。");
+            if (!string.IsNullOrWhiteSpace(card.AfterModels))
+                CheckInitializationMethod(metadata, card.AfterModels);
         }
         catch (BadImageFormatException error)
         {
             throw new InvalidDataException(message, error);
         }
+    }
+
+    private static TypeDefinitionHandle FindType(MetadataReader metadata, string name)
+    {
+        var leaf = name[(Math.Max(name.LastIndexOf('.'), name.LastIndexOf('+')) + 1)..];
+        foreach (var handle in metadata.TypeDefinitions)
+        {
+            var type = metadata.GetTypeDefinition(handle);
+            if (metadata.StringComparer.Equals(type.Name, leaf) && GetTypeName(metadata, handle) == name)
+                return handle;
+        }
+        return default;
+    }
+
+    private static void CheckInitializationMethod(MetadataReader metadata, string entry)
+    {
+        var separator = entry.LastIndexOf('.');
+        if (separator > 0 && separator < entry.Length - 1)
+        {
+            var owner = FindType(metadata, entry[..separator]);
+            if (!owner.IsNil)
+            {
+                var type = metadata.GetTypeDefinition(owner);
+                var name = entry[(separator + 1)..];
+                if (type.GetGenericParameters().Count == 0 && type.GetMethods().Any(handle =>
+                    IsInitializationMethod(metadata, metadata.GetMethodDefinition(handle), name))) return;
+            }
+        }
+        throw new InvalidDataException(CharaStyle.Local(
+            $"--after-models 入口 {entry} 无效。请指定包内 DLL 中无参数、非泛型的静态 void 方法，然后重新打包。",
+            $"Invalid --after-models entry {entry}. Repack the card with a non-generic static void method with no arguments in the bundled DLL."));
+    }
+
+    private static bool IsInitializationMethod(MetadataReader metadata, MethodDefinition method, string name)
+    {
+        if ((method.Attributes & (MethodAttributes.Static | MethodAttributes.Abstract)) != MethodAttributes.Static ||
+            !metadata.StringComparer.Equals(method.Name, name)) return false;
+        var signature = metadata.GetBlobReader(method.Signature);
+        var header = signature.ReadSignatureHeader();
+        if (header.Kind != SignatureKind.Method || header.IsGeneric || header.IsInstance ||
+            header.CallingConvention != SignatureCallingConvention.Default || signature.ReadCompressedInteger() != 0)
+            return false;
+        var result = signature.ReadSignatureTypeCode();
+        while (result is SignatureTypeCode.RequiredModifier or SignatureTypeCode.OptionalModifier)
+        {
+            signature.ReadTypeHandle();
+            result = signature.ReadSignatureTypeCode();
+        }
+        return result == SignatureTypeCode.Void;
     }
 
     private static string GetTypeName(MetadataReader metadata, TypeDefinitionHandle handle)

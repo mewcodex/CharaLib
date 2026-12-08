@@ -855,11 +855,11 @@ internal static class RuntimeCards
 
     private static MethodInfo ResolveStaticMethod(Type type, string name)
     {
-        var method = type.GetMethod(name, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
-            binder: null, types: Type.EmptyTypes, modifiers: null);
-        return method is { ReturnType: { } returnType } && returnType == typeof(void)
+        var method = type.GetMethod(name, 0, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic,
+            binder: null, callConvention: CallingConventions.Standard, types: Type.EmptyTypes, modifiers: null);
+        return method is { ContainsGenericParameters: false, IsAbstract: false, ReturnType: { } returnType } && returnType == typeof(void)
             ? method
-            : throw new InvalidDataException($"初始化入口 {type.FullName}.{name} 必须是无参数的静态 void 方法。");
+            : throw new InvalidDataException($"初始化入口 {type.FullName}.{name} 必须是无参数、非泛型的静态 void 方法。");
     }
 
     private static void AtomicWrite(string path, byte[] data)

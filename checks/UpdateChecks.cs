@@ -15,7 +15,6 @@ internal static class UpdateChecks
         var fixture = System.Environment.GetEnvironmentVariable("CHARALIB_UPDATE_FIXTURE")!;
         var current = CharacterCard.Read(Path.Combine(fixture, "original.png"));
         var update = CharacterCard.Read(Path.Combine(fixture, "update.png"));
-        var broken = CharacterCard.Read(Path.Combine(fixture, "broken.png"));
         var tree = menu.GetTree();
         var active = RuntimeCards.Album.FirstOrDefault(card => card.Id == current.Id);
         switch (mode)
@@ -49,7 +48,13 @@ internal static class UpdateChecks
                 Probe.Check(active?.Digest == update.Digest && active.Character?.Id.Entry == "PLAYABLE_AEONGLASS" &&
                             ActiveVersion() == update.Manifest.version && RuntimeCards.QueuedVersion(active) == null,
                     "a clear restart activates the new version and retains the saved character ID");
-                RuntimeCards.QueueUpdate(broken);
+                RuntimeCards.QueueUpdate(CharacterCard.Read(Path.Combine(fixture, "broken.png")));
+                break;
+            case "update-preflight":
+                Probe.Check(active?.Digest == current.Digest && ActiveVersion() == current.Manifest.version &&
+                            RuntimeCards.QueuedVersion(active) == null && !RuntimeCards.NeedsRestart &&
+                            RuntimeCards.RestoreErrors.Any(message => message.Contains("--after-models", StringComparison.Ordinal)),
+                    "a legacy queued update with an invalid callback keeps the last valid character playable in the same session");
                 break;
             case "update-failed":
                 var library = Path.Combine(RuntimeCards.Root, "library.json");
@@ -59,7 +64,7 @@ internal static class UpdateChecks
                     Probe.Check(RuntimeCards.NeedsRestart && !RuntimeCards.HasImports &&
                                 entry.GetProperty("Digest").GetString() == update.Digest &&
                                 entry.GetProperty("Update").ValueKind == JsonValueKind.Null,
-                        "a failed initializer preserves the last working package and removes the queued update");
+                        "a failure after assembly load preserves the last working package and removes the queued update");
                 }
                 break;
             case "update-recovered":

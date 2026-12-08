@@ -8,6 +8,7 @@ param(
     [string]$ArtifactsPath,
     [string]$SampleFile,
     [string]$WrongVersionCard,
+    [string]$InvalidCallbackCard,
     [switch]$Restore,
     [switch]$Render,
     [switch]$AllCards,
@@ -23,7 +24,7 @@ param(
     [switch]$ArchiveForContinue,
     [switch]$RepairForContinue,
     [switch]$LegacyArchiveForContinue,
-    [ValidateSet('Queue','Deferred','Applied','Failed','Recovered','Interrupted','Manage')]
+    [ValidateSet('Queue','Deferred','Applied','Preflight','Failed','Recovered','Interrupted','Manage')]
     [string]$UpdateCheck,
     [string]$UpdateFixture
 )
@@ -135,6 +136,7 @@ $process = Start-Process -FilePath $exe -WorkingDirectory $Runtime -ArgumentList
     -RedirectStandardOutput "$log.stdout" -RedirectStandardError "$log.stderr" -Environment @{
         CHARACTER_CARD_TEST = if ($Mode -eq 'Png') { $role } else { $null }
         CHARALIB_WRONG_VERSION_CARD = if ($WrongVersionCard) { (Resolve-Path -LiteralPath $WrongVersionCard).Path } else { $null }
+        CHARALIB_INVALID_CALLBACK_CARD = if ($InvalidCallbackCard) { (Resolve-Path -LiteralPath $InvalidCallbackCard).Path } else { $null }
         CHARACTER_CARD_TEST_RESTORE = [string][int]$Restore.IsPresent
         CHARACTER_CARD_TEST_SCREENSHOT = if ($Render -and (!$Restore -or $LegacyArchiveForContinue -or
             ($Mode -eq 'Update' -and $UpdateCheck -eq 'Manage'))) { "$log.png" } else { $null }
