@@ -2,6 +2,7 @@ using Godot;
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.ControllerInput;
 using MegaCrit.Sts2.Core.Entities.CardRewardAlternatives;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
@@ -13,6 +14,7 @@ using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.Encounters;
 using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Rooms;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
@@ -225,14 +227,38 @@ public static class Probe
             var listDialog = album.GetNode<CharaDialog>("AlbumCardList");
             var list = (ItemList)listDialog.FindChild("RoleCardResults", true, false)!;
             var search = (LineEdit)listDialog.FindChild("SearchRoleCards", true, false)!;
-            Check(list.ItemCount == cards.Length,
+            var resultCount = (Label)listDialog.FindChild("RoleCardResultCount", true, false)!;
+            Check(list.ItemCount == cards.Length && resultCount.Text == $"{cards.Length} / {cards.Length}",
                 "view all lists the complete card pool");
+            var last = cards.Length - 1;
+            list.Select(last);
+            list.EmitSignal(ItemList.SignalName.ItemSelected, last);
+            ModelId? PreviewedCard() => listDialog.FindChildren("*", "", true, false).OfType<NCard>()
+                .SingleOrDefault()?.Model?.Id;
+            Check(PreviewedCard() == cards[last].Id, "choosing a deep result previews that card");
             search.Text = "no-matching-card-qs83";
             search.EmitSignal(LineEdit.SignalName.TextChanged, search.Text);
-            Check(list.ItemCount == 0, "card pool search handles an empty result");
+            Check(list.ItemCount == 0 && PreviewedCard() == null && resultCount.Text == $"0 / {cards.Length}",
+                "card pool search reports no matches and clears the preview");
             search.Text = "";
             search.EmitSignal(LineEdit.SignalName.TextChanged, search.Text);
-            Check(list.ItemCount == cards.Length, "clearing search restores card results");
+            Check(list.ItemCount == cards.Length && list.IsSelected(last) && PreviewedCard() == cards[last].Id,
+                "clearing search restores the card the player was browsing");
+            search.GrabFocus();
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            AlbumChecks.SendControllerAction(MegaInput.select);
+            await Until(tree, list.HasFocus, "controller confirm returns from search to the selected card");
+            await Until(tree, () => list.GetVScrollBar().Value > 0, "the restored result is scrolled into view");
+            AlbumChecks.SendControllerAction(MegaInput.up);
+            await Until(tree, () => PreviewedCard() == cards[last - 1].Id, "controller browsing updates the preview");
+            search.GrabFocus();
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            using (var enter = new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = true })
+                Input.ParseInputEvent(enter);
+            using (var release = new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter })
+                Input.ParseInputEvent(release);
+            await Until(tree, () => list.HasFocus() && PreviewedCard() == cards[last - 1].Id,
+                "keyboard Enter returns to the result without changing the preview");
             await CaptureDialog(tree, listDialog, screenshot, "pool");
             Cancel();
             await Until(tree, () => !CharaDialog.AnyOpen(album), "cancel closes the card pool");

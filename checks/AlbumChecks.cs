@@ -396,6 +396,10 @@ internal static class AlbumChecks
         using (var enter = new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = true })
             Input.ParseInputEvent(enter);
         await Probe.Until(tree, match.HasFocus, "submitting search with Enter focuses the result");
+        search.GrabFocus();
+        await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+        SendControllerAction(MegaInput.select);
+        await Probe.Until(tree, match.HasFocus, "submitting the album search with controller confirm focuses the result");
 
         search.GrabFocus();
         SetQuery("no such character");
@@ -604,7 +608,7 @@ internal static class AlbumChecks
             "controller selection restores focus to the native row and selects the same character");
     }
 
-    private static void SendControllerAction(StringName action)
+    internal static void SendControllerAction(StringName action)
     {
         using var press = new InputEventAction { Action = action, Pressed = true };
         using var release = new InputEventAction { Action = action, Pressed = false };

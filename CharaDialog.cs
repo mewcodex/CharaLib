@@ -171,6 +171,18 @@ internal sealed class CharaDialog : Window
         return true;
     }
 
+    internal static void OnSearchSubmit(LineEdit search, Action submit)
+    {
+        search.TextSubmitted += _ => submit();
+        search.GuiInput += inputEvent =>
+        {
+            // LineEdit recognizes physical Enter, but ignores the routed controller action.
+            if (inputEvent is InputEventKey || !inputEvent.IsActionPressed(UiAccept)) return;
+            search.AcceptEvent();
+            submit();
+        };
+    }
+
     internal static bool HandleBack(InputEvent inputEvent, Action dismiss)
     {
         if (ConsumeBackRelease(inputEvent)) return true;

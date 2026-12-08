@@ -339,7 +339,7 @@ internal sealed class CharacterBook : ColorRect
             Refresh();
             _coverScroll.ScrollVertical = 0;
         };
-        _roleSearch.TextSubmitted += _ => { if (_current != null) FocusCurrentTile(); };
+        CharaDialog.OnSearchSubmit(_roleSearch, () => { if (_current != null) FocusCurrentTile(); });
         left.AddChild(_coverScroll);
         _cards = new GridContainer { Columns = 3, SizeFlagsHorizontal = SizeFlags.ExpandFill };
         _cards.AddThemeConstantOverride("h_separation", 24);
@@ -1489,10 +1489,18 @@ internal sealed class CharacterBook : ColorRect
         var search = new LineEdit
         {
             Name = "SearchRoleCards", PlaceholderText = Local("搜索卡牌", "Search cards"),
-            CustomMinimumSize = new Vector2(0, ControlHeight), ClearButtonEnabled = true
+            CustomMinimumSize = new Vector2(0, ControlHeight), ClearButtonEnabled = true,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill
         };
         var list = new ItemList { Name = "RoleCardResults", SizeFlagsVertical = SizeFlags.ExpandFill, TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis };
-        navigation.AddChild(search);
+        var searchRow = new HBoxContainer();
+        searchRow.AddThemeConstantOverride("separation", 10);
+        var resultCount = Text("", SmallSize, Muted);
+        resultCount.Name = "RoleCardResultCount";
+        resultCount.TooltipText = Local("匹配卡牌数 / 卡池总数", "Matching cards / total cards");
+        searchRow.AddChild(search);
+        searchRow.AddChild(resultCount);
+        navigation.AddChild(searchRow);
         navigation.AddChild(list);
         row.AddChild(navigation);
         var panel = new PanelContainer { SizeFlagsHorizontal = SizeFlags.ExpandFill };
@@ -1507,6 +1515,7 @@ internal sealed class CharacterBook : ColorRect
         AddCoverLayer(preview, noResults);
         var choices = cards.Select(card => (Card: card, Title: card.Title)).ToArray();
         CardModel[] visible = [];
+        CardModel? lastSelected = null;
 
         void ResetPreview()
         {
@@ -1527,13 +1536,25 @@ internal sealed class CharacterBook : ColorRect
             visible = matches.Select(choice => choice.Card).ToArray();
             list.Clear();
             foreach (var choice in matches) list.AddItem(choice.Title);
+            resultCount.Text = $"{visible.Length} / {cards.Length}";
             noResults.Visible = visible.Length == 0;
-            if (visible.Length > 0) list.Select(0);
-            Display(0);
+            if (visible.Length == 0)
+            {
+                ResetPreview();
+                return;
+            }
+            var index = Math.Max(0, Array.IndexOf(visible, lastSelected));
+            list.Select(index);
+            list.EnsureCurrentIsVisible();
+            Display(index);
         }
-        list.ItemSelected += index => Display((int)index);
+        list.ItemSelected += index =>
+        {
+            lastSelected = visible[(int)index];
+            Display((int)index);
+        };
         search.TextChanged += Filter;
-        search.TextSubmitted += _ => { if (visible.Length > 0) CharaStyle.Focus(list); };
+        CharaDialog.OnSearchSubmit(search, () => { if (visible.Length > 0) CharaStyle.Focus(list); });
         dialog.Dismissed += ResetPreview;
         dialog.ShowWithin(this, new Vector2I(1010, 645), list);
         Filter("");
