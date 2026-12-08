@@ -168,7 +168,7 @@ internal static class RuntimeCards
             PersistLibrary(ReplaceEntry(installed, installed with { Update = null }));
     }
 
-    private static InstalledCard? FindInstalled(string id) =>
+    private static InstalledCard? FindInstalled(string? id) =>
         _library?.FirstOrDefault(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
 
     internal static bool IsHidden(AlbumCard card) =>
@@ -402,7 +402,7 @@ internal static class RuntimeCards
     }
 
     private static CharacterModel RestoreStored(InstalledCard item, bool unarchive = false,
-        HashSet<string>? chain = null, CharacterCard? card = null)
+        HashSet<string>? chain = null)
     {
         if (Loaded.TryGetValue(item.Id, out var existing)) return existing.Model!;
         if (chain?.Contains(item.Id) == true)
@@ -413,7 +413,7 @@ internal static class RuntimeCards
             if (upgraded != null) return upgraded;
             item = FindInstalled(item.Id)!;
         }
-        card ??= ReadStoredCard(item);
+        var card = ReadStoredCard(item);
         CheckPreconditions(card, chain);
         var contentDigest = _libraryUnreadable ? null : card.GetContentDigest();
         return Activate(card, commit: model =>
@@ -439,7 +439,7 @@ internal static class RuntimeCards
         try
         {
             var card = ReadPendingUpdate(item, pending);
-            CheckPreconditions(card, chain);
+            CheckPreconditions(card, chain, verifyGraph: true);
             // Keep startup recovery possible even if activation succeeds and the index cannot be committed.
             AtomicWrite(UpdateMarker(card.Digest), [1]);
             var model = Activate(card, commit: character =>
@@ -596,7 +596,7 @@ internal static class RuntimeCards
         AtomicWrite(path, card.Png);
     }
 
-    private static void CheckPreconditions(CharacterCard card, HashSet<string>? chain = null)
+    private static void CheckPreconditions(CharacterCard card, HashSet<string>? chain = null, bool verifyGraph = false)
     {
         if (GameCompatibility.CurrentVersion != card.Metadata.Game)
             throw new InvalidOperationException($"角色卡需要 STS2 {card.Metadata.Game}。");
@@ -608,7 +608,9 @@ internal static class RuntimeCards
         if (card.Pck is { } pck && !pck.AsSpan().StartsWith("GDPC"u8))
             throw new InvalidDataException("角色资源包的文件头无效。");
         if (card.Manifest.dependencies is not { Count: > 0 } dependencies) return;
+        verifyGraph |= chain == null;
         chain ??= new(StringComparer.OrdinalIgnoreCase);
+        if (verifyGraph) VerifyDependencyGraph(card, chain);
         if (!chain.Add(card.Id))
             throw new InvalidOperationException($"Circular PNG character dependency: {card.Id}.");
         try
@@ -618,21 +620,8 @@ internal static class RuntimeCards
             foreach (var dependency in dependencies)
             {
                 var minimum = dependency.minVersion == null ? null : SemanticVersion.FromString(dependency.minVersion);
-                var loaded = FindLoadedDependency(dependency.id);
-                if (loaded != null)
-                {
-                    if (!SupportsVersion(loaded.version, minimum)) throw MissingDependency(dependency.id, minimum);
-                    continue;
-                }
-
-                if (FindInstalled(dependency.id) is not { } stored) throw MissingDependency(dependency.id, minimum);
-                var package = ReadStoredCard(stored);
-                var queuedVersionFits = CharacterCardUpdateSession.CanApplyUpdates && !stored.Hidden &&
-                    stored.Update != null && SemanticVersion.TryFromString(stored.Update.Version, out var candidate) &&
-                    SupportsVersion(candidate, minimum);
-                if (!queuedVersionFits && !SupportsVersion(SemanticVersion.FromString(package.Manifest.version!), minimum))
-                    throw MissingDependency(stored.Id, minimum);
-                toRestore.Add((stored, minimum));
+                if (ReadUnloadedDependency(dependency.id, minimum) is { } source)
+                    toRestore.Add((source.Item, minimum));
             }
             foreach (var (item, minimum) in toRestore)
             {
@@ -646,6 +635,58 @@ internal static class RuntimeCards
         {
             chain.Remove(card.Id);
         }
+    }
+
+    // Walk the collection read-only before the first dependency can mount a PCK or execute author code.
+    private static void VerifyDependencyGraph(CharacterCard card, HashSet<string> chain)
+    {
+        if (!chain.Add(card.Id))
+            throw new InvalidOperationException($"Circular PNG character dependency: {card.Id}.");
+        try
+        {
+            if (card.Manifest.dependencies == null) return;
+            foreach (var dependency in card.Manifest.dependencies)
+            {
+                var minimum = dependency.minVersion == null ? null : SemanticVersion.FromString(dependency.minVersion);
+                if (ReadUnloadedDependency(dependency.id, minimum) is not { } source) continue;
+                if (source.CanUseUpdate)
+                {
+                    try
+                    {
+                        VerifyDependencyGraph(ReadPendingUpdate(source.Item, source.Item.Update!), chain);
+                        continue;
+                    }
+                    catch (Exception error) when (source.CurrentFits &&
+                        error is (IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException))
+                    {
+                        // An unusable update can still fall back to the installed package.
+                    }
+                }
+                VerifyDependencyGraph(source.Current, chain);
+            }
+        }
+        finally
+        {
+            chain.Remove(card.Id);
+        }
+    }
+
+    private static (InstalledCard Item, CharacterCard Current, bool CurrentFits, bool CanUseUpdate)?
+        ReadUnloadedDependency(string? id, SemanticVersion? minimum)
+    {
+        if (FindLoadedDependency(id) is { } loaded)
+        {
+            if (!SupportsVersion(loaded.version, minimum)) throw MissingDependency(id, minimum);
+            return null;
+        }
+        if (FindInstalled(id) is not { } stored) throw MissingDependency(id, minimum);
+        var current = ReadStoredCard(stored);
+        var currentFits = SupportsVersion(SemanticVersion.FromString(current.Manifest.version!), minimum);
+        var canUseUpdate = CharacterCardUpdateSession.CanApplyUpdates && !stored.Hidden &&
+            stored.Update != null && SemanticVersion.TryFromString(stored.Update.Version, out var candidate) &&
+            SupportsVersion(candidate, minimum);
+        if (!currentFits && !canUseUpdate) throw MissingDependency(id, minimum);
+        return (stored, current, currentFits, canUseUpdate);
     }
 
     private static Mod? FindLoadedDependency(string? id) => ModManager.GetLoadedMods().FirstOrDefault(mod =>

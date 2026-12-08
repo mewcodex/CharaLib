@@ -110,9 +110,11 @@ internal static class AlbumChecks
         {
             var dependency = RuntimeCards.Album.Single(entry => entry.Id == "AeonglassMod");
             var multiplayer = menu.GetNode<NMainMenuTextButton>("MainMenuTextButtons/MultiplayerButton");
-            Probe.Check(RuntimeCards.RestoreErrors.Any(message => message.Contains("CharaLibFixtureMissing")) &&
+            var expectedError = System.Environment.GetEnvironmentVariable("CHARALIB_EXPECT_DEPENDENCY_ERROR") ??
+                "CharaLibFixtureMissing";
+            Probe.Check(RuntimeCards.RestoreErrors.Any(message => message.Contains(expectedError, StringComparison.Ordinal)) &&
                         !RuntimeCards.HasHotModels && dependency.Character == null && RuntimeCards.IsHidden(dependency) &&
-                        multiplayer.IsEnabled, "a missing dependency leaves already-installed archived dependencies unloaded");
+                        multiplayer.IsEnabled, "a dependency error leaves already-installed archived dependencies unloaded");
             Log.Info("CHARALIB_ALBUM PASS archive-dependency-rejected");
             return;
         }
