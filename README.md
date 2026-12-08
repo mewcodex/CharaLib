@@ -1,8 +1,8 @@
 # CharaLib · 角色卡册
 
-Windows Steam public-beta v0.114.0 单人角色卡库。选人底栏中的「角色卡册」收录已安装模组角色、导入的 PNG 角色卡和通过 SDK 注册的角色。原版角色仍从原版入口选用。
+Windows Steam 单人角色卡库，适配正式分支 v0.111.1 和公测分支 v0.114.0。选人底栏中的「角色卡册」收录已安装模组角色、导入的 PNG 角色卡和通过 SDK 注册的角色。原版角色仍从原版入口选用。
 
-A single-player character album and modding SDK for Slay the Spire 2 v0.114.0 on Windows. Browse installed mod characters, import playable PNG character cards, or register a character with private models and card pools that load on selection.
+A single-player character album and modding SDK for Slay the Spire 2 on Windows Steam. Supports v0.111.1 on the main branch and v0.114.0 on public-beta. Browse installed mod characters, import playable PNG character cards, or register a character with private models and card pools that load on selection.
 
 ## 玩家
 
@@ -15,7 +15,7 @@ A single-player character album and modding SDK for Slay the Spire 2 v0.114.0 on
 
 旧版归档记录可能没有角色 ID。首次续局会请玩家选择对应的归档角色卡，并可预览封面。确认所选角色后就会补记角色 ID，后续续局可直接恢复。
 
-适配版本为 Steam `public-beta` v0.114.0。检测到其它游戏版本时，CharaLib 会跳过补丁加载。
+两个版本使用同一个 CharaLib 安装包，各自保留角色卡收藏。PNG 角色卡必须匹配当前运行的游戏版本。检测到其它游戏版本时，CharaLib 会跳过补丁加载。
 
 角色包若在启动恢复时中断，下一次启动会跳过该卡并显示原因。处理提示中的依赖或文件问题后，重新确认导入原 PNG 可重试，已有收藏和存档会保留。代码或资源已经部分加载时，先重启游戏再尝试。
 
@@ -34,6 +34,8 @@ python pack.py --manifest path/Example.json --cover MyCover.png --output Example
 ```
 
 渲染脚本使用 Python Pillow。JSON 中可更换文案、颜色、尺寸、图和字体，也可编辑脚本。自制 PNG 可跳过模板和渲染步骤。带代码角色卡总大小上限为 80 MiB，封面最长边为 4096 像素。卡册预览保留比例，原始 PNG 保留完整封面和模组内容。
+
+打包时用 `--game 0.111.1` 制作正式版卡，或用 `--game 0.114.0` 制作公测版卡。默认打包目标为 v0.114.0。DLL、PCK 和依赖均需使用目标游戏版本适用的构建。
 
 ## 开发者 · 延迟注册与私有卡池
 
@@ -88,5 +90,7 @@ dotnet build checks/fixtures/SdkFixture.csproj -c Release -p:BaseLibDll='D:/mods
 ```
 
 安装包提供 CharaLib、两种封面模板和 `pack.py`。源码的工具位于 `tools`。`checks/run.ps1` 可在专用游戏副本中运行 PNG、SDK、普通卡册和中断恢复测试，使用独立存档和模组目录。SDK 探针用到 BaseLib 与其兼容辅助模组。
+
+在 v0.111.1 下构建探针时，把 `-p:GameDir` 指向该版本，并传入 `-p:CharaLibStableProbe=true`。用 `-ArtifactsPath` 指定独立构建输出，避免覆盖公测版探针。运行 PNG 测试时可用 `-SampleFile` 指定与测试游戏匹配的角色卡。
 
 PNG 更新探针使用 `-Mode Update` 和专用角色包目录 `-UpdateFixture`。目录需包含永世沙漏的 `original.png`、提高版本号的 `update.png`，以及版本更高、初始化入口无效的 `broken.png`。首次用 `-UpdateCheck Queue`，之后以同一 `-Session` 加 `-Restore` 检查延迟安装、应用更新和失败恢复。

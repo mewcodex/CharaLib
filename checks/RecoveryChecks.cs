@@ -22,7 +22,7 @@ internal static class RecoveryChecks
         if (string.IsNullOrWhiteSpace(source) || _card != null || _setupError != null) return;
         try
         {
-            var root = ProjectSettings.GlobalizePath("user://character-cards");
+            var root = RuntimeCards.Root;
             if (!OS.GetExecutablePath().Contains("sts2modding-smoke", StringComparison.OrdinalIgnoreCase) ||
                 !root.Contains("CharaLib-Recovery-", StringComparison.Ordinal))
                 throw new InvalidOperationException("Use a fresh, dedicated CharaLib-Recovery smoke profile.");
@@ -58,7 +58,7 @@ internal static class RecoveryChecks
             await tree.ToSignal(tree.CreateTimer(0.25), SceneTreeTimer.SignalName.Timeout);
             if (_setupError != null) throw _setupError;
             var card = _card!;
-            var folder = Path.Combine(ProjectSettings.GlobalizePath("user://character-cards"), card.Digest);
+            var folder = Path.Combine(RuntimeCards.Root, card.Digest);
             var marker = Path.Combine(folder, ".activation-pending");
             var storedImage = Path.Combine(folder, "character.png");
             Probe.Check(!RuntimeCards.NeedsRestart && !RuntimeCards.HasImports && File.Exists(marker) &&

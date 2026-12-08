@@ -10,7 +10,6 @@ using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.CommonUi;
 using MegaCrit.Sts2.Core.Nodes.Pooling;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
-using MegaCrit.Sts2.Core.Saves;
 using static CharaLib.CharaStyle;
 
 namespace CharaLib;
@@ -37,6 +36,9 @@ internal static class CharacterBookEmbark
 [HarmonyPatch(typeof(NCharacterSelectScreen), "GetPreferredCharacterButton")]
 internal static class CharacterBookPreferred
 {
+    private static bool Prepare() =>
+        AccessTools.DeclaredMethod(typeof(NCharacterSelectScreen), "GetPreferredCharacterButton") != null;
+
     private static void Postfix(NCharacterSelectScreen __instance, ref NCharacterSelectButton? __result)
     {
         if (RuntimeCards.CardFor(__result?.Character) is { } card && RuntimeCards.IsHidden(card))
@@ -455,7 +457,7 @@ internal sealed class CharacterBook : ColorRect
         _current = RuntimeCards.CardFor(SelectedButton(_screen)?.Character);
         if (_current == null)
         {
-            var preferred = SaveManager.Instance.Progress.PreferredStandardCharacter;
+            var preferred = GameCompatibility.PreferredCharacter;
             _current = RuntimeCards.Album.FirstOrDefault(card => card.Registration != null && card.ModelId == preferred);
         }
         _returnFocus = GetViewport().GuiGetFocusOwner() == _handle ? _handle : _entry;
@@ -718,7 +720,7 @@ internal sealed class CharacterBook : ColorRect
 
     internal NCharacterSelectButton? PreferredNativeButton()
     {
-        var preferred = SaveManager.Instance.Progress.PreferredStandardCharacter;
+        var preferred = GameCompatibility.PreferredCharacter;
         var role = RuntimeCards.Album.FirstOrDefault(card => card.ModelId == preferred &&
             card.Registration == null && !RuntimeCards.IsHidden(card))?.Character;
         return NativeButton(role) is { IsLocked: false } button ? button : null;

@@ -22,9 +22,7 @@ internal sealed partial record CharacterCard(
 {
     private const int MaxSize = 80 * 1024 * 1024;
     private const int MaxCoverDimension = 4096;
-    private const string SupportedGame = "0.114.0";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private static readonly SemanticVersion GameVersion = SemanticVersion.FromString(SupportedGame);
     internal string Id => Manifest.id!;
     internal string DisplayName => Manifest.name ?? Id;
 
@@ -84,8 +82,14 @@ internal sealed partial record CharacterCard(
         {
             throw new InvalidDataException("角色卡的配置文件不是有效的 JSON 数据。", error);
         }
-        if (metadata is not { Format: 1, Game: SupportedGame } || string.IsNullOrWhiteSpace(metadata.CharacterType))
-            throw new InvalidDataException($"需要面向 STS2 {SupportedGame} 的第 1 版角色卡。");
+        if (metadata is not { Format: 1 } || string.IsNullOrWhiteSpace(metadata.CharacterType))
+            throw new InvalidDataException(CharaStyle.Local("角色卡格式无效。请使用第 1 版角色卡。",
+                "The character card format is invalid. Use a version-1 character card."));
+        var game = GameCompatibility.CurrentVersion;
+        if (metadata.Game != game || !GameCompatibility.Supports(game))
+            throw new InvalidDataException(CharaStyle.Local(
+                $"这张卡面向 STS2 {metadata.Game}。当前游戏版本为 {game}。",
+                $"This card targets STS2 {metadata.Game}. The current game version is {game}."));
         if (manifest is not { hasDll: true, id: { } id } || !ModIdPattern().IsMatch(id) ||
             id.EndsWith('.') || WindowsDeviceName().IsMatch(id) ||
             manifest.hasPck != (zip.GetEntry("assets.pck") != null))
@@ -96,7 +100,7 @@ internal sealed partial record CharacterCard(
         {
             if (!TryVersion(minimum, out var minimumVersion))
                 throw new InvalidDataException("角色模组声明的最低游戏版本无效。");
-            if (minimumVersion.CompareTo(GameVersion) > 0)
+            if (minimumVersion.CompareTo(SemanticVersion.FromString(metadata.Game)) > 0)
                 throw new InvalidDataException($"此角色模组需要 STS2 {minimum} 或更高版本。");
         }
         if (manifest.dependencies?.Any(dependency => dependency == null || string.IsNullOrWhiteSpace(dependency.id) ||

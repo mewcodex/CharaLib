@@ -16,7 +16,8 @@ LIMIT = 80 * 1024 * 1024
 MAX_COVER_DIMENSION = 4096
 MANIFEST_LIMIT = 65536
 METADATA_LIMIT = 16384
-GAME = (0, 114, 0)
+DEFAULT_GAME = "0.114.0"
+SUPPORTED_GAMES = ("0.111.1", DEFAULT_GAME)
 MOD_ID = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,79}")
 VERSION = re.compile(r"v?([0-9]+)\.([0-9]+)\.([0-9]+)(-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?"
                      r"(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?")
@@ -103,7 +104,7 @@ def _read_file(path: Path, limit: int) -> bytes:
         return data
 
 
-def _check_manifest(data) -> None:
+def _check_manifest(data, game: str) -> None:
     if not isinstance(data, dict) or data.get("has_dll") is not True:
         raise ValueError("The manifest must contain has_dll: true for a managed mod DLL.")
     mod_id = data.get("id")
@@ -116,8 +117,8 @@ def _check_manifest(data) -> None:
         if data.get(field) is not None and not isinstance(data[field], str):
             raise ValueError(f"The manifest's {field} field must be text.")
     minimum = data.get("min_game_version")
-    if minimum is not None and _version(minimum, "Minimum game version") > (*GAME, True):
-        raise ValueError(f"This mod requires STS2 {minimum} or later. This packer targets STS2 0.114.0.")
+    if minimum is not None and _version(minimum, "Minimum game version") > _version(game, "Target game version"):
+        raise ValueError(f"This mod requires STS2 {minimum} or later. The selected game version is {game}.")
     dependencies = data.get("dependencies")
     if dependencies is None:
         return
@@ -164,10 +165,12 @@ def _write_atomic(destination: Path, data: bytes) -> None:
 
 def pack(manifest: Path, cover: bytes, destination: Path, character: str, after_models: str | None,
          synchronous_run_preload: bool = False, settings_entry: str | None = None,
-         description: str | None = None):
+         description: str | None = None, game: str = DEFAULT_GAME):
+    if game not in SUPPORTED_GAMES:
+        raise ValueError(f"Choose a supported STS2 version: {', '.join(SUPPORTED_GAMES)}.")
     manifest_bytes = _read_file(manifest, MANIFEST_LIMIT)
     manifest_data = json.loads(manifest_bytes.decode("utf-8-sig"))
-    _check_manifest(manifest_data)
+    _check_manifest(manifest_data, game)
     if not character.strip():
         raise ValueError("Provide the full name of the character's CharacterModel class.")
     files = {"mod.dll": manifest.with_suffix(".dll")}
@@ -175,7 +178,7 @@ def pack(manifest: Path, cover: bytes, destination: Path, character: str, after_
         files["assets.pck"] = manifest.with_suffix(".pck")
     if destination.resolve() in (path.resolve() for path in (manifest, *files.values())):
         raise ValueError("Choose an output filename different from the mod's input files.")
-    metadata = {"format": 1, "game": ".".join(map(str, GAME)), "characterType": character, "afterModels": after_models,
+    metadata = {"format": 1, "game": game, "characterType": character, "afterModels": after_models,
                 "synchronousRunPreload": synchronous_run_preload, "settingsEntry": settings_entry,
                 "description": description}
     metadata_bytes = json.dumps(metadata, ensure_ascii=False).encode("utf-8")
@@ -206,6 +209,8 @@ def main():
     parser.add_argument("--cover", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--character", required=True, help="Full name of the CharacterModel class")
+    parser.add_argument("--game", choices=SUPPORTED_GAMES, default=DEFAULT_GAME,
+                        help=f"Exact STS2 version used to build the mod (default: {DEFAULT_GAME})")
     parser.add_argument("--after-models", help="Optional package-owned static void method with no arguments")
     parser.add_argument("--synchronous-run-preload", action="store_true",
                         help="Load this character's run assets sequentially on the game thread")
@@ -216,7 +221,7 @@ def main():
         if args.cover.resolve() == args.output.resolve():
             raise ValueError("Choose an output filename different from the original cover.")
         pack(args.manifest, _read_file(args.cover, LIMIT), args.output, args.character, args.after_models,
-             args.synchronous_run_preload, args.settings_entry, args.description)
+             args.synchronous_run_preload, args.settings_entry, args.description, game=args.game)
     except (OSError, ValueError) as error:
         parser.error(str(error))
     print(args.output)

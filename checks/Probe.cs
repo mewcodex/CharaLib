@@ -47,6 +47,17 @@ public static class Probe
                 tree.Quit();
                 return;
             }
+            if (System.Environment.GetEnvironmentVariable("CHARALIB_WRONG_VERSION_CARD") is { } wrongCard)
+            {
+                Check(__instance.GetNode<CardImportFlow>("CardImportFlow").HandleDrop([wrongCard]),
+                    "the main menu reads the other branch's PNG for validation");
+                await Until(tree, () => __instance.GetNodeOrNull<CharaDialog>("CharacterCardResult")?.Visible == true,
+                    "the wrong branch card shows a validation result");
+                Check(__instance.GetNodeOrNull<CharaDialog>("CharacterCardTrust") == null && !RuntimeCards.HasImports &&
+                    !RuntimeCards.HasHotModels, "the wrong branch PNG is rejected before the trust and model-loading steps");
+                __instance.GetNode<CharaDialog>("CharacterCardResult").Dismiss();
+                await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            }
             var card = CharacterCard.Read(file!);
             var archivedRun = System.Environment.GetEnvironmentVariable("CHARALIB_ARCHIVED_RUN") == "1";
             var repairRun = System.Environment.GetEnvironmentVariable("CHARALIB_REPAIR_RUN") == "1";
@@ -279,9 +290,8 @@ public static class Probe
                 await Until(tree, () => !album.Visible, "final close");
             }
 
-            var player = Player.CreateForNewRun(character, UnlockState.all, 1);
-            var run = await NGame.Instance!.StartNewSingleplayerRun(player, true, ActModel.GetDefaultList(), [], "ROLECARD114",
-                GameMode.Standard, false);
+            var run = await StartNativeRun(character, "ROLECARD");
+            var player = run.Players.Single();
             if (card.Id == "AeonglassMod")
             {
                 var rings = run.CreateCard(cards.Single(item => item.GetType().Name == "AeonGrowthRings"), player);
@@ -292,7 +302,9 @@ public static class Probe
             Check(SaveManager.Instance.LoadRunSave().SaveData?.Players[0].CharacterId == character.Id,
                 "native run save stores the imported character");
             var encounter = ModelDb.Encounter<OvergrowthCrawlers>().ToMutable();
+#if !CHARALIB_STABLE_PROBE
             encounter.DebugSetRng(421);
+#endif
             var customReward = false;
             for (var offer = 0; offer < 12 && !customReward; offer++)
             {
@@ -325,7 +337,11 @@ public static class Probe
                         "author Harmony patches installed after reaching the main menu");
                     var draw = player.PlayerCombatState!.DrawPile.Cards.ToArray();
                     var second = new SecondCard(draw);
+#if CHARALIB_STABLE_PROBE
+                    using (CardSelectCmd.PushSelector(second))
+#else
                     using (RunManager.Instance.CardSelectorStack.PushSelector(player, second))
+#endif
                         await Play(tree, player, combat, cards, "Appointment");
                     Check(second.Ordered && player.PlayerCombatState.ExhaustPile.Cards.Contains(draw[0]) &&
                         player.PlayerCombatState.DrawPile.Cards[0] == draw[1],
@@ -354,7 +370,7 @@ public static class Probe
             }
             if (repairRun)
             {
-                var stored = ProjectSettings.GlobalizePath($"user://character-cards/{card.Digest}/character.png");
+                var stored = Path.Combine(RuntimeCards.Root, card.Digest, "character.png");
                 Check(File.Exists(stored), "the original cover is in the disposable test collection");
                 File.Delete(stored);
             }
@@ -391,6 +407,16 @@ public static class Probe
         dialog.PrimaryButton.EmitSignal(BaseButton.SignalName.Pressed);
         Check(RuntimeCards.Album.Where(entry => entry.Id != card.Id).All(entry => entry.Character == null),
             "choosing the saved role leaves the unrelated archived role cold");
+    }
+
+    internal static Task<RunState> StartNativeRun(CharacterModel character, string seed)
+    {
+#if CHARALIB_STABLE_PROBE
+        return NGame.Instance!.StartNewSingleplayerRun(character, true, ActModel.GetDefaultList(), [], seed, GameMode.Standard);
+#else
+        var player = Player.CreateForNewRun(character, UnlockState.all, 1);
+        return NGame.Instance!.StartNewSingleplayerRun(player, true, ActModel.GetDefaultList(), [], seed, GameMode.Standard, false);
+#endif
     }
 
     private static void RepairMissingCard(NMainMenu menu, CharacterCard card, string file)

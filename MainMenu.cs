@@ -1,6 +1,5 @@
 using Godot;
 using HarmonyLib;
-using MegaCrit.Sts2.Core.Debug;
 using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Modding;
@@ -19,13 +18,12 @@ namespace CharaLib;
 [ModInitializer(nameof(Initialize))]
 public static class Bootstrap
 {
-    internal const string SupportedGameVersion = "0.114.0";
-
     public static void Initialize()
     {
-        var gameVersion = ReleaseInfoManager.Instance.ReleaseInfo?.Version;
-        if (gameVersion?.TrimStart('v') != SupportedGameVersion)
-            throw new NotSupportedException($"CharaLib supports STS2 v{SupportedGameVersion}. Detected {gameVersion ?? "an unknown game version"}.");
+        var gameVersion = GameCompatibility.CurrentVersion;
+        if (!GameCompatibility.Supports(gameVersion))
+            throw new NotSupportedException(
+                $"CharaLib supports STS2 v{GameCompatibility.Stable} and v{GameCompatibility.Beta}. Detected {gameVersion ?? "an unknown game version"}.");
         new Harmony("chara-lib").PatchAll(typeof(Bootstrap).Assembly);
     }
 }

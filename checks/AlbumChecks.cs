@@ -108,8 +108,11 @@ internal static class AlbumChecks
         if (mode == "preview")
         {
             foreach (var id in new[] { EpochModel.GetId<Silent1Epoch>(), EpochModel.GetId<Regent1Epoch>(),
-                EpochModel.GetId<Necrobinder1Epoch>(), EpochModel.GetId<Defect1Epoch>(), EpochModel.GetId<Fool1Epoch>() })
+                EpochModel.GetId<Necrobinder1Epoch>(), EpochModel.GetId<Defect1Epoch>() })
                 SaveManager.Instance.ObtainEpochOverride(id, EpochState.Revealed);
+#if !CHARALIB_STABLE_PROBE
+            SaveManager.Instance.ObtainEpochOverride(EpochModel.GetId<Fool1Epoch>(), EpochState.Revealed);
+#endif
         }
         var screen = stack.GetSubmenuType<NCharacterSelectScreen>();
         screen.InitializeSingleplayer();
@@ -136,6 +139,24 @@ internal static class AlbumChecks
         }
 
         await Open();
+        if (mode == "external")
+        {
+            var external = RuntimeCards.Album.Single(card => card.Id.StartsWith("mod_", StringComparison.Ordinal));
+            Probe.Check(external.Registration == null && external.Digest == null && external.Character != null &&
+                        external.Character.GetType().Assembly.GetName().Name == "Mathematician" && !RuntimeCards.HasHotModels,
+                "the normal game-installed mod appears in CharaLib without a PNG or SDK registration");
+            var tile = album.FindChild("AlbumCard_" + external.Id, true, false)!;
+            var portrait = tile.FindChild("DefaultPortrait", true, false) as TextureRect;
+            Probe.Check(portrait?.Texture != null && tile.FindChild("DefaultCardPaper", true, false) != null &&
+                        tile.FindChild("DefaultCoverTitle", true, false) != null,
+                "the normal mod uses a rendered portrait, title, and paper panel");
+            Probe.Check(!Buttons(screen).Single(button => button.Character == external.Character).Visible &&
+                        Buttons(screen).Any(button => button.Character is Ironclad && button.Visible),
+                "CharaLib moves the mod role into the album and keeps the native character buttons visible");
+            await Pick(external);
+            Log.Info("CHARALIB_ALBUM PASS external");
+            return;
+        }
         if (mode == "preview")
         {
             await Capture(tree, "initial");
@@ -218,9 +239,8 @@ internal static class AlbumChecks
         await Open();
         await Pick(entries[Jade]);
         var character = CharaLibApi.SelectedCharacter!;
-        var startingPlayer = Player.CreateForNewRun(character, UnlockState.all, 1);
-        await NGame.Instance!.StartNewSingleplayerRun(startingPlayer, true, ActModel.GetDefaultList(), [],
-            "CHARALIBSDK", GameMode.Standard, false);
+        var run = await Probe.StartNativeRun(character, "CHARALIBSDK");
+        var startingPlayer = run.Players.Single();
         await SaveManager.Instance.SaveRun(null);
         var reward = CardFactory.CreateForReward(startingPlayer, 1,
             CardCreationOptions.ForRoom(startingPlayer, MegaCrit.Sts2.Core.Rooms.RoomType.Monster)).Single();

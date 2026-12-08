@@ -52,7 +52,7 @@ internal static class UpdateChecks
                 RuntimeCards.QueueUpdate(broken);
                 break;
             case "update-failed":
-                var library = ProjectSettings.GlobalizePath("user://character-cards/library.json");
+                var library = Path.Combine(RuntimeCards.Root, "library.json");
                 using (var index = JsonDocument.Parse(File.ReadAllBytes(library)))
                 {
                     var entry = index.RootElement.EnumerateArray().Single(item => item.GetProperty("Id").GetString() == current.Id);

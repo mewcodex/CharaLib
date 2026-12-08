@@ -5,10 +5,13 @@ param(
     [ValidatePattern('^[A-Za-z0-9-]+$')]
     [string]$Session = 'v1',
     [string]$Runtime = 'F:\sts2modding-smoke\CharaLib',
+    [string]$ArtifactsPath,
+    [string]$SampleFile,
+    [string]$WrongVersionCard,
     [switch]$Restore,
     [switch]$Render,
     [switch]$AllCards,
-    [ValidateSet('Png','Sdk','Preview','Recovery','Unsupported','Archive','ArchiveDependency','Update')]
+    [ValidateSet('Png','Sdk','Preview','Recovery','Unsupported','Archive','ArchiveDependency','Update','External')]
     [string]$Mode = 'Png',
     [switch]$SmallWindow,
     [ValidateRange(30, 300)]
@@ -44,6 +47,8 @@ if ($FourByThree -and (!$Render -or $Mode -notin 'Png','Preview','Update')) {
     throw 'FourByThree requires -Render and Png, Preview, or Update mode.'
 }
 $project = Split-Path $PSScriptRoot
+$libraryDll = if ($ArtifactsPath) { "$ArtifactsPath/bin/CharaLib/release/CharaLib.dll" } else { "$project/bin/Release/net9.0/CharaLib.dll" }
+$probeDll = if ($ArtifactsPath) { "$ArtifactsPath/bin/CharacterCardProbe/release/CharacterCardProbe.dll" } else { "$PSScriptRoot/bin/Release/net9.0/CharacterCardProbe.dll" }
 $exe = Join-Path $Runtime 'SlayTheSpire2.exe'
 if (!(Test-Path -LiteralPath $exe) -or $Runtime -notmatch 'sts2modding-smoke') {
     throw 'Supply a dedicated CharaLib smoke runtime with the game files and BaseLib.'
@@ -60,6 +65,7 @@ $albumCheck = switch ($Mode) {
     Archive { 'archive' }
     ArchiveDependency { 'archive-dependency' }
     Update { "update-$($UpdateCheck.ToLowerInvariant())" }
+    External { 'external' }
 }
 $size = if ($FourByThree) { @{X=1280;Y=960} } elseif ($Mode -eq 'Preview' -and !$SmallWindow) {
     @{X=1920;Y=1080}
@@ -86,23 +92,25 @@ if ($Restore -and $FourByThree) {
     $profileSettings | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $settings -Encoding utf8NoBOM
 }
 New-Item -ItemType Directory -Force -Path "$Runtime/logs","$Runtime/mods/CharaLib","$Runtime/mods/CharacterCardProbe" | Out-Null
-Copy-Item -LiteralPath "$project/CharaLib.json","$project/bin/Release/net9.0/CharaLib.dll" -Destination "$Runtime/mods/CharaLib"
-Copy-Item -LiteralPath "$PSScriptRoot/CharacterCardProbe.json","$PSScriptRoot/bin/Release/net9.0/CharacterCardProbe.dll" -Destination "$Runtime/mods/CharacterCardProbe"
+Copy-Item -LiteralPath "$project/CharaLib.json",$libraryDll -Destination "$Runtime/mods/CharaLib"
+Copy-Item -LiteralPath "$PSScriptRoot/CharacterCardProbe.json",$probeDll -Destination "$Runtime/mods/CharacterCardProbe"
 $packs = Get-ChildItem -LiteralPath "$Runtime/mods" -Directory | Select-Object -ExpandProperty Name
 if ($WithoutBaseLib -and 'BaseLib' -in $packs) { throw 'This check requires a runtime without BaseLib.' }
 if ($Mode -eq 'Sdk') {
     New-Item -ItemType Directory -Force -Path "$Runtime/mods/SdkFixture" | Out-Null
-    Copy-Item -LiteralPath "$PSScriptRoot/fixtures/SdkFixture.json","$PSScriptRoot/fixtures/bin/Release/net9.0/SdkFixture.dll" -Destination "$Runtime/mods/SdkFixture"
+    $sdkDll = if ($ArtifactsPath) { "$ArtifactsPath/bin/SdkFixture/release/SdkFixture.dll" } else { "$PSScriptRoot/fixtures/bin/Release/net9.0/SdkFixture.dll" }
+    Copy-Item -LiteralPath "$PSScriptRoot/fixtures/SdkFixture.json",$sdkDll -Destination "$Runtime/mods/SdkFixture"
 }
 $allowed = @('BaseLib','CharaLib','CharacterCardProbe')
 if ($Mode -eq 'Sdk') { $allowed += 'SdkFixture' }
 if ($Mode -eq 'Preview') { $allowed += 'AeonglassMod','Chimera','AutoAnthony','defUltimate' }
+if ($Mode -eq 'External') { $allowed += 'Mathematician' }
 if ($packs | Where-Object { $_ -notin $allowed }) { throw 'Unexpected normal mod in the smoke directory.' }
 "[application]`nconfig/use_custom_user_dir=true`nconfig/custom_user_dir_name=`"$profile`"" |
     Set-Content -LiteralPath "$Runtime/override.cfg" -Encoding utf8NoBOM
 
 $log = [IO.Path]::GetFullPath("$Runtime/logs/$profile-$phase.log")
-$role = [IO.Path]::GetFullPath("$project/dist/cards/$Sample.png")
+$role = if ($SampleFile) { (Resolve-Path -LiteralPath $SampleFile).Path } else { [IO.Path]::GetFullPath("$project/dist/cards/$Sample.png") }
 $capture = "$Runtime/logs/$profile"
 if ($Mode -eq 'Preview') {
     New-Item -ItemType Directory -Force -Path $capture | Out-Null
@@ -116,6 +124,7 @@ else { $arguments += '--headless' }
 $process = Start-Process -FilePath $exe -WorkingDirectory $Runtime -ArgumentList $arguments -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput "$log.stdout" -RedirectStandardError "$log.stderr" -Environment @{
         CHARACTER_CARD_TEST = if ($Mode -eq 'Png') { $role } else { $null }
+        CHARALIB_WRONG_VERSION_CARD = if ($WrongVersionCard) { (Resolve-Path -LiteralPath $WrongVersionCard).Path } else { $null }
         CHARACTER_CARD_TEST_RESTORE = [string][int]$Restore.IsPresent
         CHARACTER_CARD_TEST_SCREENSHOT = if ($Render -and (!$Restore -or $LegacyArchiveForContinue -or
             ($Mode -eq 'Update' -and $UpdateCheck -eq 'Manage'))) { "$log.png" } else { $null }

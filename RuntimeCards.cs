@@ -86,7 +86,7 @@ internal static class RuntimeCards
     internal static bool NeedsSynchronousPreload(string name) =>
         name.StartsWith("characters=", StringComparison.Ordinal) &&
         name["characters=".Length..].Split(',').Any(SynchronousPreloads.Contains);
-    private static string Root => ProjectSettings.GlobalizePath("user://character-cards");
+    internal static string Root => ProjectSettings.GlobalizePath(GameCompatibility.LibraryPath);
     private static string Index => Path.Combine(Root, "library.json");
     private static string PackPath(string digest) => Path.Combine(Root, digest, "character.png");
     private static string ActivationMarker(string digest) => Path.Combine(Root, digest, ".activation-pending");
@@ -592,7 +592,7 @@ internal static class RuntimeCards
 
     private static void CheckPreconditions(CharacterCard card, HashSet<string>? chain = null)
     {
-        if (ReleaseInfoManager.Instance.ReleaseInfo?.Version?.TrimStart('v') != card.Metadata.Game)
+        if (GameCompatibility.CurrentVersion != card.Metadata.Game)
             throw new InvalidOperationException($"角色卡需要 STS2 {card.Metadata.Game}。");
         if (NeedsRestart)
             throw new InvalidOperationException("此角色的初始化中途失败。请重启游戏后重试。");
