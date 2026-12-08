@@ -267,14 +267,48 @@ internal static class AlbumChecks
         await Pick(entries[Amber]);
         CheckPools(Amber, AmberCard, JadeCard);
         await Open();
+        var jadeType = entries[Jade].Registration!.CharacterType;
+        var omitRelic = jadeType.GetProperty("OmitStartingRelic")!;
+        var amberButton = Buttons(screen).Single(button => button.Character?.Id == Amber);
+        var nativeSelection = AccessTools.FieldRefAccess<NCharacterSelectScreen, NCharacterSelectButton>("_selectedButton");
+        void CheckSelectionRecovery(NCharacterSelectButton previous)
+        {
+            omitRelic.SetValue(null, true);
+            try
+            {
+                Press(album, "AlbumCard_" + entries[Jade].Id);
+                Press(album, "SelectAlbumCharacter");
+                Probe.Check(album.IsOpen && album.GetNodeOrNull<CharaDialog>("AlbumSelectionError") is { Visible: true },
+                    "the native selector rejects a role without a starting relic and keeps the album open");
+                Probe.Check(nativeSelection(screen) == previous && previous.IsSelected &&
+                            screen.Lobby.LocalPlayer.character == previous.Character &&
+                            !Buttons(screen).Single(button => button.Character?.Id == Jade).IsSelected &&
+                            !RuntimeCards.NeedsRestart,
+                    $"native selection failure restores {previous.Character.Id} without requiring a restart");
+            }
+            finally
+            {
+                omitRelic.SetValue(null, false);
+            }
+            album.GetNode<CharaDialog>("AlbumSelectionError").Dismiss();
+        }
+        CheckSelectionRecovery(amberButton);
+        CheckPools(Amber, AmberCard, JadeCard);
         await Pick(entries[Jade]);
         CheckPools(Jade, JadeCard, AmberCard);
-        Buttons(screen).Single(button => button.Character is Ironclad).Select();
+        var ironcladButton = Buttons(screen).Single(button => button.Character is Ironclad);
+        ironcladButton.Select();
         Probe.Check(CharaLibApi.SelectedCharacter == null &&
                     !ModelDb.AllCards.Any(card => card.Id == AmberCard || card.Id == JadeCard),
             "selecting a native character removes both warmed private pools");
         await Open();
+        CheckSelectionRecovery(ironcladButton);
+        Probe.Check(CharaLibApi.SelectedCharacter == null &&
+                    !ModelDb.AllCards.Any(card => card.Id == AmberCard || card.Id == JadeCard),
+            "a failed selection from the native roster leaves both private pools inactive");
         await Pick(entries[Jade]);
+        Probe.Check((int)jadeType.GetProperty("ActivationCount")!.GetValue(null)! == 1,
+            "retrying native selection does not rerun the warmed role's OnLoaded callback");
         var character = CharaLibApi.SelectedCharacter!;
         var run = await Probe.StartNativeRun(character, "CHARALIBSDK");
         var startingPlayer = run.Players.Single();

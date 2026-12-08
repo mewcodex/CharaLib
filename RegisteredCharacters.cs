@@ -142,6 +142,19 @@ internal static class RegisteredCharacters
 
     internal static void ClearSelection() => SetActive(null);
 
+    internal static void RestoreActiveCharacter(CharacterModel? character)
+    {
+        if (character == null)
+        {
+            ClearSelection();
+            return;
+        }
+        var entry = Catalog.GetValueOrDefault(character.Id);
+        if (entry?.Character != character)
+            throw new InvalidOperationException($"Could not restore the active CharaLib character {character.Id}.");
+        SetActive(entry);
+    }
+
     private static void RegisterSceneConversions(IEnumerable<Type> types)
     {
         // BaseLib registers these during startup for its native characters.

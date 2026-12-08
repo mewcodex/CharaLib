@@ -724,7 +724,13 @@ internal sealed class CharacterBook : ColorRect
         {
             var button = ButtonScene(_screen).Instantiate<NCharacterSelectButton>();
             container.AddChild(button);
-            button.Init(added, _screen);
+            try { button.Init(added, _screen); }
+            catch
+            {
+                container.RemoveChild(button);
+                button.QueueFree();
+                throw;
+            }
             native.Add(button);
         }
         foreach (var button in native.Where(button => RuntimeCards.CardFor(button.Character) != null))
@@ -1242,21 +1248,49 @@ internal sealed class CharacterBook : ColorRect
     private void Select()
     {
         if (_select.Disabled || _current == null) return;
+        var requested = _current;
+        var previousButton = SelectedButton(_screen);
+        var previousCharacter = RegisteredCharacters.Active;
+        var nativeSelectionStarted = false;
         try
         {
-            var character = _current.Registration == null
-                ? _current.Character
-                : RegisteredCharacters.Activate(_current.ModelId);
+            var character = requested.Registration == null
+                ? requested.Character
+                : RegisteredCharacters.Activate(requested.ModelId);
             if (character != null && NativeButton(character) == null) Synchronize(character);
-            if (NativeButton(character) is not { IsLocked: false } button) return;
+            var button = NativeButton(character) ?? throw new InvalidOperationException(
+                Local("无法准备这个角色的选人界面。", "The character could not be prepared for selection."));
+            if (button.IsLocked)
+                throw new InvalidOperationException(Local("这个角色尚未解锁。", "This character is still locked."));
+            nativeSelectionStarted = true;
             button.Select();
             Close();
         }
         catch (Exception error)
         {
-            Log.Error($"[CharaLib] Select {_current.Id}: {error}");
+            Log.Error($"[CharaLib] Select {requested.Id}: {error}");
+            try
+            {
+                RegisteredCharacters.RestoreActiveCharacter(previousCharacter);
+                // The native selector can change its selected button before building the character panel.
+                if (nativeSelectionStarted)
+                {
+                    if (!IsInstanceValid(previousButton))
+                        throw new InvalidOperationException("The previous character button is unavailable.");
+                    previousButton!.Deselect();
+                    previousButton.Select();
+                }
+            }
+            catch (Exception recoveryError)
+            {
+                RuntimeCards.RequireRestart();
+                Log.Error($"[CharaLib] Could not restore the previous selection: {recoveryError}");
+            }
+            var message = RuntimeCards.NeedsRestart
+                ? Local("请重启游戏后重试。", "Restart the game before trying again.") + "\n\n" + error.Message
+                : error.Message;
             CharaDialog.Message(this, "AlbumSelectionError", Local("无法选用这个角色", "Couldn't select this character"),
-                error.Message);
+                message);
             _select.Disabled = RuntimeCards.NeedsRestart;
         }
     }

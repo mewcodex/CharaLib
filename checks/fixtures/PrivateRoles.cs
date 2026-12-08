@@ -32,7 +32,11 @@ public static class Fixture
             [typeof(JadePool), typeof(JadeSkill)], "Jade")
         {
             Description = "Private pool B",
-            OnLoaded = character => AddNames(character, "Jade")
+            OnLoaded = character =>
+            {
+                PrivateJade.ActivationCount++;
+                AddNames(character, "Jade");
+            }
         });
 #if CHARALIB_CATALOGUE_FIXTURE
         Type[] roles =
@@ -94,7 +98,12 @@ public abstract class PrivateRole<TPool, TCard> : PlaceholderCharacterModel
 }
 
 public sealed class PrivateAmber : PrivateRole<AmberPool, AmberSkill>;
-public sealed class PrivateJade : PrivateRole<JadePool, JadeSkill>;
+public sealed class PrivateJade : PrivateRole<JadePool, JadeSkill>
+{
+    public static bool OmitStartingRelic { get; set; }
+    public static int ActivationCount { get; internal set; }
+    public override IReadOnlyList<RelicModel> StartingRelics => OmitStartingRelic ? [] : base.StartingRelics;
+}
 
 #if CHARALIB_CATALOGUE_FIXTURE
 public abstract class CatalogueRole : PrivateRole<IroncladCardPool, StrikeIronclad>;
