@@ -13,7 +13,7 @@ param(
     [switch]$Restore,
     [switch]$Render,
     [switch]$AllCards,
-    [ValidateSet('Png','Sdk','SdkPool','Catalogue','Preview','Recovery','Unsupported','Archive','ArchiveDependency','Update','External','Settings')]
+    [ValidateSet('Png','Sdk','SdkPool','Catalogue','Preview','Recovery','Unsupported','Archive','ArchiveDependency','ArchiveDependencyRejected','Update','External','Settings')]
     [string]$Mode = 'Png',
     [switch]$SmallWindow,
     [ValidateRange(30, 300)]
@@ -68,6 +68,7 @@ $albumCheck = switch ($Mode) {
     Unsupported { 'unsupported' }
     Archive { 'archive' }
     ArchiveDependency { 'archive-dependency' }
+    ArchiveDependencyRejected { 'archive-dependency-rejected' }
     Update { "update-$($UpdateCheck.ToLowerInvariant())" }
     External { 'external' }
     Settings { 'settings' }

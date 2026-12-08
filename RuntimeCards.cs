@@ -613,32 +613,49 @@ internal static class RuntimeCards
             throw new InvalidOperationException($"Circular PNG character dependency: {card.Id}.");
         try
         {
+            // Resolve every declared requirement before restoring any of its packages.
+            var toRestore = new List<(InstalledCard Item, SemanticVersion? Minimum)>();
             foreach (var dependency in dependencies)
             {
                 var minimum = dependency.minVersion == null ? null : SemanticVersion.FromString(dependency.minVersion);
-                var loaded = ModManager.GetLoadedMods().FirstOrDefault(mod =>
-                    string.Equals(mod.manifest?.id, dependency.id, StringComparison.OrdinalIgnoreCase));
-                if (loaded == null && FindInstalled(dependency.id) is { } stored)
+                var loaded = FindLoadedDependency(dependency.id);
+                if (loaded != null)
                 {
-                    var package = ReadStoredCard(stored);
-                    var queuedVersionFits = CharacterCardUpdateSession.CanApplyUpdates && !stored.Hidden &&
-                        stored.Update != null && SemanticVersion.TryFromString(stored.Update.Version, out var candidate) &&
-                        SupportsVersion(candidate, minimum);
-                    if (queuedVersionFits || SupportsVersion(SemanticVersion.FromString(package.Manifest.version!), minimum))
-                    {
-                        RestoreStored(stored, chain: chain, card: package);
-                        loaded = ModManager.GetLoadedMods().FirstOrDefault(mod =>
-                            string.Equals(mod.manifest?.id, dependency.id, StringComparison.OrdinalIgnoreCase));
-                    }
+                    if (!SupportsVersion(loaded.version, minimum)) throw MissingDependency(dependency.id, minimum);
+                    continue;
                 }
+
+                if (FindInstalled(dependency.id) is not { } stored) throw MissingDependency(dependency.id, minimum);
+                var package = ReadStoredCard(stored);
+                var queuedVersionFits = CharacterCardUpdateSession.CanApplyUpdates && !stored.Hidden &&
+                    stored.Update != null && SemanticVersion.TryFromString(stored.Update.Version, out var candidate) &&
+                    SupportsVersion(candidate, minimum);
+                if (!queuedVersionFits && !SupportsVersion(SemanticVersion.FromString(package.Manifest.version!), minimum))
+                    throw MissingDependency(stored.Id, minimum);
+                toRestore.Add((stored, minimum));
+            }
+            foreach (var (item, minimum) in toRestore)
+            {
+                RestoreStored(item, chain: chain);
+                var loaded = FindLoadedDependency(item.Id);
                 if (loaded == null || !SupportsVersion(loaded.version, minimum))
-                    throw new InvalidOperationException($"请启用依赖 {dependency.id} {dependency.minVersion} 并重启游戏。");
+                    throw MissingDependency(item.Id, minimum);
             }
         }
         finally
         {
             chain.Remove(card.Id);
         }
+    }
+
+    private static Mod? FindLoadedDependency(string? id) => ModManager.GetLoadedMods().FirstOrDefault(mod =>
+        string.Equals(mod.manifest?.id, id, StringComparison.OrdinalIgnoreCase));
+
+    private static InvalidOperationException MissingDependency(string? id, SemanticVersion? minimum)
+    {
+        var required = minimum == null ? id : $"{id} {minimum}+";
+        return new InvalidOperationException(CharaStyle.Local($"请启用依赖 {required} 并重启游戏。",
+            $"Enable the required mod {required} and restart the game."));
     }
 
     private static bool SupportsVersion(SemanticVersion? version, SemanticVersion? minimum) =>
