@@ -182,9 +182,21 @@ public static class Probe
                 .Single(option => ReferenceEquals(option.Character, character));
             Check(!button.IsLocked && !button.Visible, "imported model is selectable through the album, with its native button hidden");
             Check(ReferenceEquals(stack.Peek(), selection) && album.Visible, "import keeps the current selection screen");
-            var tile = album.FindChild("AlbumCard_" + card.Id, true, false) as Button;
-            Check(tile != null && tile.FindChildren("*", "", true, false).OfType<TextureRect>().Any(node => node.Texture != null),
-                "album decodes its PNG cover and builds the card tile");
+            ulong CoverTextureId()
+            {
+                var tile = album.FindChild("AlbumCard_" + card.Id, true, false);
+                return tile?.FindChildren("*", "", true, false).OfType<TextureRect>()
+                    .FirstOrDefault(node => node.Texture != null)?.Texture?.GetInstanceId() ?? 0;
+            }
+            var firstCover = CoverTextureId();
+            Check(firstCover != 0, "album decodes its PNG cover and builds the card tile");
+            var albumSearch = (LineEdit)album.FindChild("SearchAlbumRoles", true, false)!;
+            albumSearch.Text = "no-matching-character-qs83";
+            albumSearch.EmitSignal(LineEdit.SignalName.TextChanged, albumSearch.Text);
+            Check(CoverTextureId() == 0, "filtering a role out removes its cover tile");
+            albumSearch.Text = "";
+            albumSearch.EmitSignal(LineEdit.SignalName.TextChanged, albumSearch.Text);
+            Check(CoverTextureId() == firstCover, "clearing a filter reuses the decoded PNG cover");
             var preview = album.FindChild("NativeCardPreviews", true, false)!;
             Check(preview.GetChildCount() == 5, "album builds five native card previews");
             var viewAll = (Button)album.FindChild("ViewAllRoleCards", true, false)!;
@@ -210,11 +222,14 @@ public static class Probe
                 "closing the card pool restores focus to its trigger");
             SendCancel(pressed: true);
             await Until(tree, () => !album.Visible, "a second cancel closes the album");
+            Check(CoverTextureId() == 0, "closing the album releases its rendered cover tiles");
             SendCancel(pressed: false);
             await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
             Check(ReferenceEquals(stack.Peek(), selection), "releasing cancel after the fold leaves native character select open");
             albumEntry.EmitSignal(BaseButton.SignalName.Pressed);
             await Until(tree, () => moving.Scale.X >= .999f, "album reopens after cancel");
+            Check(CoverTextureId() is > 0 and var reopened && reopened != firstCover,
+                "reopening decodes a new texture after the cover cache was cleared");
             var settingsButton = (Button)album.FindChild("CharacterCardSettings", true, false)!;
             settingsButton.EmitSignal(BaseButton.SignalName.Pressed);
             var settingsDialog = album.GetNode<CharaDialog>("AlbumSettingsDialog");
@@ -261,9 +276,13 @@ public static class Probe
             Check(ModelDb.AllCharacters.Contains(character), "restoring a removed card makes its character selectable again");
             if (card.Id == "AeonglassMod" && File.Exists(Path.Combine(Path.GetDirectoryName(file)!, "Aeonglass-Tag.png")))
             {
+                var oldCover = CoverTextureId();
                 var alternative = CharacterCard.Read(Path.Combine(Path.GetDirectoryName(file)!, "Aeonglass-Tag.png"));
                 Check(ReferenceEquals(RuntimeCards.Import(alternative), character) &&
                     RuntimeCards.CardFor(character)?.Digest == alternative.Digest, "alternate PNG layout updates the cover without registering the model again");
+                album.Synchronize(character);
+                Check(CoverTextureId() is > 0 and var replaced && replaced != oldCover,
+                    "replacing the PNG cover displays a new texture despite its unchanged role ID");
                 RuntimeCards.Import(card);
                 album.Synchronize(character);
             }

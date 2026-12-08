@@ -110,6 +110,7 @@ internal sealed class CharacterBook : ColorRect
     private const float MotionSeconds = .4f;
     private const float OpacitySeconds = .3f;
     private const int CardsPerPage = 12;
+    private const int CachedCovers = CardsPerPage * 2;
     private static readonly Color PanelFill = new("0c1421f5");
     private static readonly SystemFont HeadingTypeface = new()
     {
@@ -195,7 +196,7 @@ internal sealed class CharacterBook : ColorRect
             }
             """
     };
-    private readonly Dictionary<string, (string VersionKey, Texture2D Texture)> _covers = new();
+    private readonly Dictionary<string, (string VersionKey, Texture2D Texture, long LastUsed)> _covers = new();
     private readonly Dictionary<string, Button> _tiles = new();
     private readonly Dictionary<Control, FocusModeEnum> _savedFocusModes = [];
     private readonly List<(TextureRect Native, TextureRect Preview)> _liveCovers = [];
@@ -206,6 +207,7 @@ internal sealed class CharacterBook : ColorRect
     private bool _opening;
     private bool _nativeFocusBlocked;
     private int _page;
+    private long _coverUse;
     private float _panelProgress;
     private float _panelOpacity;
     private float _backdropProgress;
@@ -343,6 +345,7 @@ internal sealed class CharacterBook : ColorRect
         _cards.AddThemeConstantOverride("h_separation", 24);
         _cards.AddThemeConstantOverride("v_separation", 22);
         _coverScroll.AddChild(_cards);
+        _cards.AddChild(_import);
         _emptyHint = Text(Local("卡册里还没有角色。导入一张 PNG，或启用带独立角色的模组。",
             "Your album is empty. Import a PNG or enable a character mod."), BodySize, Muted);
         _emptyHint.AutowrapMode = TextServer.AutowrapMode.WordSmart;
@@ -514,7 +517,9 @@ internal sealed class CharacterBook : ColorRect
         Hide();
         _backBuffer.Hide();
         ClearPreviews(_preview);
+        ClearTiles();
         _covers.Clear();
+        _coverUse = 0;
         StopLiveArtwork();
         ReleaseNativeFocus();
     }
@@ -768,13 +773,7 @@ internal sealed class CharacterBook : ColorRect
     private void Refresh(bool revealCurrent = false)
     {
         var wasFocused = GetViewport().GuiGetFocusOwner() is { } focused && _cards.IsAncestorOf(focused);
-        _liveCovers.Clear();
-        _tiles.Clear();
-        foreach (var child in _cards.GetChildren())
-        {
-            _cards.RemoveChild(child);
-            if (child != _import) child.QueueFree();
-        }
+        ClearTiles();
         var catalogue = RuntimeCards.Album.ToArray();
         var visible = catalogue.Where(card => _showHidden.ButtonPressed || !RuntimeCards.IsHidden(card)).ToArray();
         var query = _roleSearch.Text.Trim();
@@ -804,9 +803,11 @@ internal sealed class CharacterBook : ColorRect
             ? Local("卡册里还没有角色。导入一张 PNG，或启用带独立角色的模组。",
                 "Your album is empty. Import a PNG or enable a character mod.")
             : Local("没有找到匹配的角色。", "No characters match your search.");
-        var currentKeys = cards.DistinctBy(card => card.Id).ToDictionary(card => card.Id, card => card.Digest);
+        // Keep decoded PNGs when a filter or page hides them. Authored textures only stay cached on the current page.
+        var currentKeys = cards.Concat(catalogue.Where(card => card.Digest != null))
+            .DistinctBy(card => card.Id).ToDictionary(card => card.Id, CoverVersion);
         foreach (var (id, cover) in _covers.ToArray())
-            if (!currentKeys.TryGetValue(id, out var digest) || digest != null && digest != cover.VersionKey)
+            if (!currentKeys.TryGetValue(id, out var version) || version != cover.VersionKey)
                 _covers.Remove(id);
 
         foreach (var card in cards)
@@ -857,7 +858,7 @@ internal sealed class CharacterBook : ColorRect
         _import.CustomMinimumSize = new Vector2(112, cards.Length == 0 ? 176 : 298);
         _import.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         _import.Visible = !_browseBar.Visible;
-        _cards.AddChild(_import);
+        _cards.MoveChild(_import, -1);
         var visibleSlots = cards.Length + (_import.Visible ? 1 : 0);
         var emptySlots = (3 - visibleSlots % 3) % 3;
         for (var i = 0; i < emptySlots && cards.Length > 0; i++)
@@ -871,6 +872,18 @@ internal sealed class CharacterBook : ColorRect
         if (wasFocused && _opening) FocusCurrentTile();
     }
 
+    private void ClearTiles()
+    {
+        _liveCovers.Clear();
+        _tiles.Clear();
+        foreach (var child in _cards.GetChildren())
+        {
+            if (child == _import) continue;
+            _cards.RemoveChild(child);
+            child.QueueFree();
+        }
+    }
+
     private static string SafeTitle(RuntimeCards.AlbumCard card)
     {
         try { return card.Title; }
@@ -881,12 +894,24 @@ internal sealed class CharacterBook : ColorRect
         }
     }
 
+    private static string CoverVersion(RuntimeCards.AlbumCard card) =>
+        card.Digest ?? card.Id + (card.Character == null ? "/preview" : "/loaded");
+
+    private Texture2D? GetCover(RuntimeCards.AlbumCard card)
+    {
+        var key = CoverVersion(card);
+        var image = _covers.TryGetValue(card.Id, out var cached) && cached.VersionKey == key && IsInstanceValid(cached.Texture)
+            ? cached.Texture : RuntimeCards.Cover(card);
+        if (image == null) return null;
+        if (_covers.Count >= CachedCovers && !_covers.ContainsKey(card.Id))
+            _covers.Remove(_covers.MinBy(entry => entry.Value.LastUsed).Key);
+        _covers[card.Id] = (key, image, ++_coverUse);
+        return image;
+    }
+
     private void RenderCover(Button tile, RuntimeCards.AlbumCard card)
     {
-        var key = card.Digest ?? card.Id + (card.Character == null ? "/preview" : "/loaded");
-        var image = _covers.TryGetValue(card.Id, out var cached) && cached.VersionKey == key
-            ? cached.Texture : RuntimeCards.Cover(card);
-        if (image != null) _covers[card.Id] = (key, image);
+        var image = GetCover(card);
         var useDefault = card.Digest == null && (card.Registration?.Cover == null || image == null);
         var art = new Control { MouseFilter = MouseFilterEnum.Ignore, ClipContents = true };
         tile.AddChild(art);
