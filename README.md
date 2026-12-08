@@ -50,7 +50,7 @@ python pack.py --manifest path/Example.json --cover MyCover.png --output Example
 同时在模组清单中声明依赖。把 `min_version` 填为编译时引用的 CharaLib 版本，让游戏先加载兼容的库。
 
 ```json
-{"dependencies": [{"id": "CharaLib", "min_version": "0.3.11"}]}
+{"dependencies": [{"id": "CharaLib", "min_version": "0.3.12"}]}
 ```
 
 从普通 `ModInitializer` 调用：
