@@ -7,6 +7,7 @@ using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Godot;
 using MegaCrit.Sts2.Core.Debug;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Saves;
@@ -33,7 +34,7 @@ internal sealed partial record CharacterCard(
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex WindowsDeviceName();
 
-    public static CharacterCard Read(string path)
+    public static CharacterCard Read(string path, bool verifyCover = false)
     {
         try
         {
@@ -42,7 +43,7 @@ internal sealed partial record CharacterCard(
             file.ReadExactly(png);
             if (file.ReadByte() != -1)
                 throw new InvalidDataException("读取时 PNG 文件发生变化。请重新选择文件。");
-            return ReadPackage(png, Path.GetFileName(path));
+            return ReadPackage(png, Path.GetFileName(path), verifyCover);
         }
         catch (EndOfStreamException error)
         {
@@ -50,7 +51,7 @@ internal sealed partial record CharacterCard(
         }
     }
 
-    private static CharacterCard ReadPackage(byte[] png, string filename)
+    private static CharacterCard ReadPackage(byte[] png, string filename, bool verifyCover)
     {
         using var source = new MemoryStream(png, writable: false);
         var (offset, length) = ReadPng(source, checkPayloadChecksum: true);
@@ -112,6 +113,13 @@ internal sealed partial record CharacterCard(
         var pck = manifest.hasPck ? ReadEntry(zip, "assets.pck", MaxSize) : null;
         if (pck != null && !pck.AsSpan().StartsWith("GDPC"u8))
             throw new InvalidDataException("角色资源包不是有效的 Godot PCK 文件。");
+        if (verifyCover)
+        {
+            using var image = new Image();
+            if (image.LoadPngFromBuffer(ExtractCover(source, png.Length, offset, length)) != Error.Ok || image.IsEmpty())
+                throw new InvalidDataException(CharaStyle.Local("无法解码角色卡封面。请联系作者重新导出 PNG。",
+                    "The character card cover cannot be decoded. Ask the author to export the PNG again."));
+        }
         return new CharacterCard(metadata, manifest, manifestData, dll, pck, png,
             Convert.ToHexString(SHA256.HashData(png)).ToLowerInvariant(), filename);
     }
@@ -140,11 +148,16 @@ internal sealed partial record CharacterCard(
         using var file = File.OpenRead(path);
         var size = CheckedPngSize(file);
         var (offset, length) = ReadPng(file, checkPayloadChecksum: false);
+        return ExtractCover(file, size, offset, length);
+    }
+
+    private static byte[] ExtractCover(Stream png, int size, int offset, int length)
+    {
         var cover = new byte[size - length - 12];
-        file.Position = 0;
-        file.ReadExactly(cover.AsSpan(0, offset - 8));
-        file.Position = offset + length + 4;
-        file.ReadExactly(cover.AsSpan(offset - 8));
+        png.Position = 0;
+        png.ReadExactly(cover.AsSpan(0, offset - 8));
+        png.Position = offset + length + 4;
+        png.ReadExactly(cover.AsSpan(offset - 8));
         return cover;
     }
 

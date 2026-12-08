@@ -23,6 +23,61 @@ VERSION = re.compile(r"v?([0-9]+)\.([0-9]+)\.([0-9]+)(-[A-Za-z0-9-]+(?:\.[A-Za-z
                      r"(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?")
 WINDOWS_DEVICE_NAME = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)", re.IGNORECASE)
 PNG_DEPTHS = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
+PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+ADAM7_PASSES = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+                (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
+
+
+def _scanline_sizes(width, height, bits_per_pixel, interlace):
+    passes = ADAM7_PASSES if interlace else ((0, 0, 1, 1),)
+    for x, y, dx, dy in passes:
+        if x >= width:
+            continue
+        pixels = (width - x + dx - 1) // dx
+        for _ in range(y, height, dy):
+            yield 1 + (pixels * bits_per_pixel + 7) // 8
+
+
+def _check_image_data(png, offset, end, scanlines):
+    decoder = zlib.decompressobj()
+    block_size = 64 * 1024
+    remaining = 0
+    error = "Cover PNG has damaged image data. Export it again before packaging."
+
+    def check_rows(block):
+        nonlocal remaining
+        position = 0
+        while position < len(block):
+            if remaining == 0:
+                remaining = next(scanlines, 0)
+                if not remaining or block[position] > 4:
+                    raise ValueError(error)
+            take = min(remaining, len(block) - position)
+            remaining -= take
+            position += take
+
+    try:
+        while offset < end and not decoder.eof:
+            length, = struct.unpack_from(">I", png, offset)
+            start = offset + 8
+            for position in range(start, start + length, block_size):
+                pending = png[position:min(position + block_size, start + length)]
+                while pending and not decoder.eof:
+                    check_rows(decoder.decompress(pending, block_size))
+                    pending = decoder.unconsumed_tail
+                # The PNG specification permits unused bytes at the end of IDAT.
+                if decoder.eof:
+                    break
+            offset = start + length + 4
+        while not decoder.eof:
+            block = decoder.decompress(b"", block_size)
+            if not block:
+                break
+            check_rows(block)
+    except zlib.error as cause:
+        raise ValueError(error) from cause
+    if not decoder.eof or remaining or next(scanlines, 0):
+        raise ValueError(error)
 
 
 def _cover_end(png: bytes) -> int:
@@ -32,7 +87,7 @@ def _cover_end(png: bytes) -> int:
         raise ValueError("Cover is not a PNG.")
     offset = len(PNG)
     has_header = has_palette = has_image = image_ended = False
-    image_bytes = 0
+    image_start = image_end = 0
     view = memoryview(png)
     while offset + 12 <= len(png):
         length, name = struct.unpack_from(">I4s", png, offset)
@@ -60,11 +115,15 @@ def _cover_end(png: bytes) -> int:
         elif name == b"IDAT":
             if image_ended or color == 3 and not has_palette:
                 raise ValueError("Cover PNG has image data out of order.")
-            has_image = True
-            image_bytes += length
+            if not has_image:
+                image_start = offset
+                has_image = True
+            image_end = end
         elif name == b"IEND":
-            if length or end != len(png) or not image_bytes:
+            if length or end != len(png) or not has_image:
                 raise ValueError("Cover PNG has an invalid IEND.")
+            _check_image_data(view, image_start, image_end,
+                              _scanline_sizes(width, height, depth * PNG_CHANNELS[color], interlace))
             return offset
         elif not name[0] & 0x20:
             raise ValueError("Cover PNG has an unsupported image chunk.")

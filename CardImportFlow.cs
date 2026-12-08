@@ -101,7 +101,7 @@ internal sealed class CardImportFlow : Node
             progress = Progress("ReadCharacterCard", Local("读取角色卡", "Reading character card"),
                 Local("正在检查图片和角色包。", "Checking the image and its character package."), canCancel: true);
             progress.Dismissed += () => cancelled = true;
-            var card = await Task.Run(() => CharacterCard.Read(path));
+            var card = await Task.Run(() => CharacterCard.Read(path, verifyCover: true));
             if (cancelled || !InScope) return;
             progress.Dismiss();
             ShowTrust(card);
