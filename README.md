@@ -66,6 +66,7 @@ CharaLibApi.Register(new CharacterRegistration(
 - 声明角色独占的具体模型类型，包括专属卡池和被战斗、资源或存档引用的专属模型。角色类型会自动加入。每个模型须有公开的无参构造函数和唯一 ID。同一个类型只能归一个角色。共享模型可保留普通注册。
 - 启动和浏览卡册只读预览资料。选用时才创建模型并进入原生开局流程。换角色时，该角色的专属内容退出公开模型枚举和卡池，本进程继续保留已经创建的实例。重启可按存档里的角色 ID 恢复。
 - 使用自己的 `CardPoolModel`，通过 `GenerateAllCards` 或 `ModHelper.AddModelToPool` 填充。通过 `ModHelper` 添加的私有模型只允许进入同一注册项的池。作者继续实现角色的 C# 机制，并按角色给自己的全局补丁设置条件。普通模组主动改写的共享池仍由该模组管理。
+- 每张 SDK 私有卡的 `CardModel.Pool` 必须返回同一角色注册项拥有的池。商店和卡牌变形会读取这个属性。需要借用无色牌或其他角色的外观时，使用 `VisualCardPool`。私有卡池仍可收录共享卡牌。
 - `CharaLibApi.ApiVersion` 和 `RegisteredIds` 用于发现接口及角色。`SelectedCharacter`、`IsSelected<T>()` 用于角色条件。`GetCards<T>()` 返回可用角色的卡池快照，查询不会加载角色。
 - `Cover` 与 `Settings` 可在角色加载前调用。`Settings` 接收 Godot 容器，作者自行读写配置。`OnLoaded` 在模型首次创建后调用一次，可接入本地化和角色资源。复杂场景可启用 `SynchronousRunPreload`。已适配 BaseLib 3.4.9 的场景转换接口。
 - 普通模组可在初始化器调用 `CharaLibApi.RegisterSettings(typeof(MyCharacter), MySettings.Build)`，从 v0.3.6 起为已有角色添加卡册设置面板。此接口保留角色和卡池的原注册方式。面板接收 Godot 容器，作者通过自己的配置逻辑保存。若模组已有可见的 BaseLib 设置，卡册也可跳转到它。

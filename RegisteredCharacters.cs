@@ -138,6 +138,18 @@ internal static class RegisteredCharacters
             if (Owners.TryGetValue(model.GetType(), out var owner) && !ReferenceEquals(owner, entry))
                 throw new InvalidOperationException($"角色的初始内容或卡池引用了其他角色的专属模型 {model.Id}。");
         }
+        foreach (var type in entry.Types)
+        {
+            if (!type.IsSubclassOf(typeof(CardModel))) continue;
+            var card = ModelDb.GetById<CardModel>(ModelDb.GetId(type));
+            // Native transformation and shop rules read CardModel.Pool even when the card was drawn from a different pool.
+            var pool = card.Pool;
+            if (pool != null && ReferenceEquals(Owners.GetValueOrDefault(pool.GetType()), entry)) continue;
+            var poolName = pool?.Id.ToString() ?? CharaStyle.Local("未指定", "none");
+            throw new InvalidOperationException(CharaStyle.Local(
+                $"私有卡 {card.Id} 的 Pool 指向 {poolName}。请将 Pool 指向同一角色注册项的私有卡池。借用其他卡池的外观请使用 VisualCardPool。",
+                $"Private card {card.Id} declares Pool {poolName}. Use a pool owned by the same character registration. Use VisualCardPool to borrow another pool's appearance."));
+        }
     }
 
     internal static void ClearSelection() => SetActive(null);

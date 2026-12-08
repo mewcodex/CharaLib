@@ -7,6 +7,7 @@ using MegaCrit.Sts2.Core.Factories;
 using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Models;
+using MegaCrit.Sts2.Core.Models.CardPools;
 using MegaCrit.Sts2.Core.Models.Characters;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary;
@@ -267,6 +268,34 @@ internal static class AlbumChecks
         await Pick(entries[Amber]);
         CheckPools(Amber, AmberCard, JadeCard);
         await Open();
+        if (mode == "sdk-pool")
+        {
+            var amberSkill = ModelDb.GetById<CardModel>(AmberCard);
+            var sharedPool = ModelDb.CardPool<ColorlessCardPool>();
+            var sharedCard = sharedPool.AllCards.First();
+            Probe.Check(ReferenceEquals(amberSkill.Pool, entries[Amber].Character!.CardPool) &&
+                        amberSkill.VisualCardPool is ColorlessCardPool &&
+                        entries[Amber].Character!.CardPool.AllCards.Contains(sharedCard) &&
+                        ReferenceEquals(sharedCard.Pool, sharedPool),
+                "a private card may borrow colorless visuals and a private pool may include an ordinary shared card");
+            var jadeSkillType = entries[Jade].Registration!.Models.Single(type => type.Name == "JadeSkill");
+            jadeSkillType.GetProperty("UseSharedPool")!.SetValue(null, true);
+            Press(album, "AlbumCard_" + entries[Jade].Id);
+            Press(album, "SelectAlbumCharacter");
+            var dialog = album.GetNodeOrNull<CharaDialog>("AlbumSelectionError");
+            Probe.Check(album.IsOpen && dialog is { Visible: true } &&
+                        dialog.Content.GetChildren().OfType<Label>().Any(label =>
+                            label.Text.Contains(JadeCard.ToString(), StringComparison.Ordinal) &&
+                            label.Text.Contains("Colorless", StringComparison.OrdinalIgnoreCase) &&
+                            label.Text.Contains("VisualCardPool", StringComparison.Ordinal)),
+                "a private card claiming a shared Pool is rejected with an actionable error");
+            Probe.Check(ModelDb.GetByIdOrNull<CardModel>(JadeCard) == null &&
+                        ModelDb.GetByIdOrNull<CharacterModel>(Jade) == null,
+                "the rejected role and its card are removed from the game model database");
+            CheckPools(Amber, AmberCard, JadeCard);
+            Log.Info("CHARALIB_ALBUM PASS sdk-pool");
+            return;
+        }
         var jadeType = entries[Jade].Registration!.CharacterType;
         var omitRelic = jadeType.GetProperty("OmitStartingRelic")!;
         var amberButton = Buttons(screen).Single(button => button.Character?.Id == Amber);

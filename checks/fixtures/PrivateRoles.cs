@@ -73,7 +73,7 @@ public static class Fixture
             [role.Id.Entry + ".pronounPossessive"] = "theirs",
             [role.Id.Entry + ".pronounSubject"] = "they"
         });
-        foreach (var card in role.CardPool.AllCards)
+        foreach (var card in role.CardPool.AllCards.Where(card => card.GetType().Assembly == role.GetType().Assembly))
             LocManager.Instance.GetTable("cards").MergeWith(new Dictionary<string, string>
             {
                 [card.Id.Entry + ".title"] = name + " skill",
@@ -132,15 +132,24 @@ public abstract class PrivatePool<TCard> : CardPoolModel where TCard : CardModel
     protected override CardModel[] GenerateAllCards() => [ModelDb.Card<TCard>()];
 }
 
-public sealed class AmberPool : PrivatePool<AmberSkill>;
+public sealed class AmberPool : PrivatePool<AmberSkill>
+{
+    protected override CardModel[] GenerateAllCards() =>
+        [..base.GenerateAllCards(), ModelDb.CardPool<ColorlessCardPool>().AllCards.First()];
+}
 public sealed class JadePool : PrivatePool<JadeSkill>;
 
-public abstract class PrivateSkill<TPool>() : CardModel(1, CardType.Skill, CardRarity.Common, TargetType.Self)
-    where TPool : CardPoolModel
+public abstract class PrivateSkill() : CardModel(1, CardType.Skill, CardRarity.Common, TargetType.Self)
 {
-    public override CardPoolModel Pool => ModelDb.CardPool<TPool>();
     public override string PortraitPath => MissingPortraitPath;
 }
 
-public sealed class AmberSkill : PrivateSkill<AmberPool>;
-public sealed class JadeSkill : PrivateSkill<JadePool>;
+public sealed class AmberSkill : PrivateSkill
+{
+    public override CardPoolModel VisualCardPool => ModelDb.CardPool<ColorlessCardPool>();
+}
+public sealed class JadeSkill : PrivateSkill
+{
+    public static bool UseSharedPool { get; set; }
+    public override CardPoolModel Pool => UseSharedPool ? ModelDb.CardPool<ColorlessCardPool>() : base.Pool;
+}

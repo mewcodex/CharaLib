@@ -11,7 +11,7 @@ param(
     [switch]$Restore,
     [switch]$Render,
     [switch]$AllCards,
-    [ValidateSet('Png','Sdk','Catalogue','Preview','Recovery','Unsupported','Archive','ArchiveDependency','Update','External','Settings')]
+    [ValidateSet('Png','Sdk','SdkPool','Catalogue','Preview','Recovery','Unsupported','Archive','ArchiveDependency','Update','External','Settings')]
     [string]$Mode = 'Png',
     [switch]$SmallWindow,
     [ValidateRange(30, 300)]
@@ -60,6 +60,7 @@ $profile = if ($Mode -eq 'Png') { "CharacterCard-$Sample-$Session" } else { "Cha
 $phase = if ($Mode -eq 'Update') { $UpdateCheck.ToLowerInvariant() } elseif ($Restore) { 'restore' } else { 'import' }
 $albumCheck = switch ($Mode) {
     Sdk { if ($Restore) { 'resume' } else { 'sdk' } }
+    SdkPool { 'sdk-pool' }
     Catalogue { 'catalogue' }
     Preview { 'preview' }
     Unsupported { 'unsupported' }
@@ -98,7 +99,7 @@ Copy-Item -LiteralPath "$project/CharaLib.json",$libraryDll -Destination "$Runti
 Copy-Item -LiteralPath "$PSScriptRoot/CharacterCardProbe.json",$probeDll -Destination "$Runtime/mods/CharacterCardProbe"
 $packs = Get-ChildItem -LiteralPath "$Runtime/mods" -Directory | Select-Object -ExpandProperty Name
 if ($WithoutBaseLib -and 'BaseLib' -in $packs) { throw 'This check requires a runtime without BaseLib.' }
-if ($Mode -in 'Sdk','Catalogue') {
+if ($Mode -in 'Sdk','SdkPool','Catalogue') {
     New-Item -ItemType Directory -Force -Path "$Runtime/mods/SdkFixture" | Out-Null
     $sdkDll = if ($ArtifactsPath) { "$ArtifactsPath/bin/SdkFixture/release/SdkFixture.dll" } else { "$PSScriptRoot/fixtures/bin/Release/net9.0/SdkFixture.dll" }
     Copy-Item -LiteralPath "$PSScriptRoot/fixtures/SdkFixture.json",$sdkDll -Destination "$Runtime/mods/SdkFixture"
@@ -110,7 +111,7 @@ if ($Mode -eq 'Settings') {
     Copy-Item -LiteralPath "$settingsFixture/SettingsFixture.json",$fixtureDll -Destination $fixtureDir.FullName
 }
 $allowed = @('BaseLib','CharaLib','CharacterCardProbe')
-if ($Mode -in 'Sdk','Catalogue') { $allowed += 'SdkFixture' }
+if ($Mode -in 'Sdk','SdkPool','Catalogue') { $allowed += 'SdkFixture' }
 if ($Mode -eq 'Preview') { $allowed += 'AeonglassMod','Chimera','AutoAnthony','defUltimate' }
 if ($Mode -eq 'External') { $allowed += 'Mathematician' }
 if ($Mode -eq 'Settings') { $allowed += @('Mathematician','SettingsFixture') }
