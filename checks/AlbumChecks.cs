@@ -101,8 +101,22 @@ internal static class AlbumChecks
             Probe.Check(dependency.Character != null && RuntimeCards.IsHidden(dependency) &&
                 !ModelDb.AllCharacters.Contains(dependency.Character),
                 "the archived dependency warms on demand and remains hidden from character selection");
-            Probe.Check(RuntimeCards.Album.Any(entry => entry.Id != dependency.Id && entry.CanArchive && entry.Character != null) &&
-                RuntimeCards.RestoreErrors.Count == 0, "an active character restores after its archived dependency");
+            if (System.Environment.GetEnvironmentVariable("CHARALIB_TEST_DEPENDENCY_UPDATE_FALLBACK") == "1")
+            {
+                var updated = RuntimeCards.Album.Single(entry => entry.Id == "ConceptGeneration");
+                var restored = RuntimeCards.Album.Single(entry => entry.Id == "Mathematician");
+                Probe.Check(updated.Character != null && updated.Version == "9.0.0" &&
+                            RuntimeCards.QueuedVersion(updated) == null &&
+                            restored.Character != null && restored.Version == "0.1.2" &&
+                            RuntimeCards.QueuedVersion(restored) == null && !RuntimeCards.NeedsRestart &&
+                            RuntimeCards.RestoreErrors.Any(message => message.Contains("CharaLibFixtureMissing", StringComparison.Ordinal)),
+                    "a usable parent update can load with the last working version of a dependency whose queued update is unavailable");
+            }
+            else
+            {
+                Probe.Check(RuntimeCards.Album.Any(entry => entry.Id != dependency.Id && entry.CanArchive && entry.Character != null) &&
+                    RuntimeCards.RestoreErrors.Count == 0, "an active character restores after its archived dependency");
+            }
             Log.Info("CHARALIB_ALBUM PASS archive-dependency");
             return;
         }
