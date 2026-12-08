@@ -279,6 +279,7 @@ internal sealed class CharacterBook : ColorRect
         };
         Material = _backdrop;
         (_handle, _handleTitle) = CreateHandle();
+        _handleTitle.GetParent<Control>().Resized += UpdateEntry;
         screen.AddChild(_handle);
         _handle.Pressed += Open;
 
@@ -621,6 +622,11 @@ internal sealed class CharacterBook : ColorRect
         _handle.Visible = selected != null;
         _handle.TooltipText = roleName == null ? "" : Local($"更换角色卡 · {roleName}", $"Switch character · {roleName}");
         _handleTitle.Text = roleName == null ? "" : VerticalTitle(roleName, 9);
+        var titleHeight = _handleTitle.GetParent<Control>().Size.Y;
+        var visibleLines = Math.Clamp((int)titleHeight / Math.Max(1, _handleTitle.GetLineHeight()), 1, 9);
+        _handleTitle.MaxLinesVisible = visibleLines;
+        if (roleName != null && visibleLines < 9)
+            _handleTitle.Text = VerticalTitle(roleName, visibleLines);
     }
 
     private void Animate(bool open)
@@ -706,27 +712,39 @@ internal sealed class CharacterBook : ColorRect
         handle.AddThemeStyleboxOverride("pressed", plate);
         handle.AddThemeStyleboxOverride("disabled", plate);
 
+        var contents = new VBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
+        contents.AddThemeConstantOverride("separation", 14);
+        handle.AddChild(contents);
+        contents.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        contents.OffsetTop = 24;
+        contents.OffsetBottom = -20;
+
+        var titleArea = new Control { SizeFlagsVertical = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
+        contents.AddChild(titleArea);
         var title = Heading("", 30);
-        title.Position = new Vector2(0, 24);
-        title.Size = new Vector2(78, 0);
+        title.Name = "FoldedRoleTitle";
         title.HorizontalAlignment = HorizontalAlignment.Center;
+        title.VerticalAlignment = VerticalAlignment.Top;
         title.MouseFilter = MouseFilterEnum.Ignore;
         title.AddThemeConstantOverride("line_spacing", 0);
-        handle.AddChild(title);
+        titleArea.AddChild(title);
+        title.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         var caption = Text(Local("角\n色\n卡\n册", "Album"), SmallSize, Ink);
+        caption.Name = "FoldedAlbumLabel";
         caption.HorizontalAlignment = HorizontalAlignment.Center;
-        caption.Position = new Vector2(0, 355);
-        caption.Size = new Vector2(78, 0);
         caption.MouseFilter = MouseFilterEnum.Ignore;
-        handle.AddChild(caption);
+        contents.AddChild(caption);
         var arrow = Text("›", 31, new Color("161514"));
         arrow.HorizontalAlignment = HorizontalAlignment.Center;
         arrow.MouseFilter = MouseFilterEnum.Ignore;
-        var badge = new PanelContainer { Position = new Vector2(18, 458), Size = new Vector2(42, 42),
-            MouseFilter = MouseFilterEnum.Ignore };
+        var badge = new PanelContainer
+        {
+            Name = "FoldedAlbumArrow", CustomMinimumSize = new Vector2(42, 42),
+            SizeFlagsHorizontal = SizeFlags.ShrinkCenter, MouseFilter = MouseFilterEnum.Ignore
+        };
         badge.AddThemeStyleboxOverride("panel", Plate(Gold, Gold, 21));
         badge.AddChild(arrow);
-        handle.AddChild(badge);
+        contents.AddChild(badge);
         return (handle, title);
     }
 

@@ -256,6 +256,30 @@ internal static class AlbumChecks
                 "defUltimate remains applied to the native Defect card pool");
             await Pick(aeonglass);
             await Capture(tree, "folded");
+            var handle = screen.GetNode<Button>("CharacterCardAlbumHandle");
+            var handleTitle = (Label)handle.FindChild("FoldedRoleTitle", true, false)!;
+            var handleCaption = (Label)handle.FindChild("FoldedAlbumLabel", true, false)!;
+            var handleArrow = (Control)handle.FindChild("FoldedAlbumArrow", true, false)!;
+            CheckHandleLayout();
+            var normalTitle = handleTitle.Text;
+            var normalArrow = handleArrow.GetGlobalRect();
+            handleTitle.Text = string.Join("\n", Enumerable.Repeat("霧", handleTitle.MaxLinesVisible));
+            await tree.ToSignal(tree, SceneTree.SignalName.ProcessFrame);
+            CheckHandleLayout();
+            Probe.Check(handleArrow.GetGlobalRect().IsEqualApprox(normalArrow),
+                "the arrow stays in the same position when all available title lines are used");
+            handleTitle.Text = normalTitle;
+
+            void CheckHandleLayout()
+            {
+                var titleBounds = handleTitle.GetGlobalRect();
+                var captionBounds = handleCaption.GetGlobalRect();
+                var arrowBounds = handleArrow.GetGlobalRect();
+                Probe.Check(handle.Visible && titleBounds.End.Y + 10 <= captionBounds.Position.Y &&
+                            captionBounds.End.Y + 10 <= arrowBounds.Position.Y && handle.GetGlobalRect().Encloses(arrowBounds) &&
+                            handleTitle.GetLineCount() * handleTitle.GetLineHeight() <= titleBounds.Size.Y,
+                    $"the folded handle fits the title and separates the album label and arrow ({titleBounds}, {captionBounds}, {arrowBounds})");
+            }
             await CaptureCharacterArtwork(tree, screen);
             await Open();
             await Capture(tree, "aeonglass");
