@@ -39,10 +39,18 @@ python pack.py --manifest path/Example.json --cover MyCover.png --output Example
 
 ## 开发者 · 延迟注册与私有卡池
 
-常规角色模组无需接入即可出现在卡册。若要按需加载并隔离角色内容，在项目中引用 `CharaLib.dll`，并在原模组清单中加入依赖：
+常规角色模组无需接入即可出现在卡册。要按需加载角色并隔离卡池，在项目文件中引用发行包里的 `mods/CharaLib/CharaLib.dll`。将下例的 `HintPath` 改为实际路径，设置 `Private="false"`，运行时使用玩家安装的 CharaLib。
+
+```xml
+<ItemGroup>
+  <Reference Include="CharaLib" HintPath="libs/CharaLib.dll" Private="false" />
+</ItemGroup>
+```
+
+同时在模组清单中声明依赖。把 `min_version` 填为编译时引用的 CharaLib 版本，让游戏先加载兼容的库。
 
 ```json
-{"dependencies": [{"id": "CharaLib", "min_version": "0.3.0"}]}
+{"dependencies": [{"id": "CharaLib", "min_version": "0.3.11"}]}
 ```
 
 从普通 `ModInitializer` 调用：
@@ -72,7 +80,7 @@ CharaLibApi.Register(new CharacterRegistration(
 - 普通模组可在初始化器调用 `CharaLibApi.RegisterSettings(typeof(MyCharacter), MySettings.Build)`，从 v0.3.6 起为已有角色添加卡册设置面板。此接口保留角色和卡池的原注册方式。面板接收 Godot 容器，作者通过自己的配置逻辑保存。若模组已有可见的 BaseLib 设置，卡册也可跳转到它。
 - 同一个单角色程序集若同时发行成 SDK 模组与 PNG，请在模组初始化器内用 `if (!CharaLibApi.IsLoadingRoleCard)` 包住 `Register` 调用。PNG 导入时 CharaLib 会直接加载包内角色模型，其他必要初始化仍应执行。此属性从 CharaLib 0.3.1 开始可用。
 
-[可运行 SDK 示例](checks/fixtures/PrivateRoles.cs) · [公开 API](CharaLibApi.cs)
+SDK 示例通过 BaseLib 的 `PlaceholderCharacterModel` 提供测试用的角色外观。[可运行 SDK 示例](https://github.com/mewcodex/CharaLib/blob/main/checks/fixtures/PrivateRoles.cs) · [公开 API](https://github.com/mewcodex/CharaLib/blob/main/CharaLibApi.cs)
 
 ## 开发者 · PNG 打包
 
