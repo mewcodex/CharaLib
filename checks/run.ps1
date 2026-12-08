@@ -20,7 +20,7 @@ param(
     [switch]$ArchiveForContinue,
     [switch]$RepairForContinue,
     [switch]$LegacyArchiveForContinue,
-    [ValidateSet('Queue','Deferred','Applied','Failed','Recovered','Interrupted')]
+    [ValidateSet('Queue','Deferred','Applied','Failed','Recovered','Interrupted','Manage')]
     [string]$UpdateCheck,
     [string]$UpdateFixture
 )
@@ -40,8 +40,8 @@ if ($Mode -eq 'Update' -and (!$UpdateCheck -or !$UpdateFixture -or
     !(Test-Path -LiteralPath $UpdateFixture -PathType Container) -or ($Restore -eq ($UpdateCheck -eq 'Queue')))) {
     throw 'Update requires -UpdateFixture and -UpdateCheck. Use -Restore after Queue.'
 }
-if ($FourByThree -and (!$Render -or $Mode -notin 'Png','Preview')) {
-    throw 'FourByThree requires -Render and Png or Preview mode.'
+if ($FourByThree -and (!$Render -or $Mode -notin 'Png','Preview','Update')) {
+    throw 'FourByThree requires -Render and Png, Preview, or Update mode.'
 }
 $project = Split-Path $PSScriptRoot
 $exe = Join-Path $Runtime 'SlayTheSpire2.exe'
@@ -79,6 +79,12 @@ if (!$Restore) {
     $profileSettings | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $settings -Encoding utf8NoBOM
 }
 if (!(Test-Path -LiteralPath $settings)) { throw 'Import first with the same Sample and Session.' }
+if ($Restore -and $FourByThree) {
+    $profileSettings = Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json -AsHashtable
+    $profileSettings.window_size = $size
+    $profileSettings.aspect_ratio = 'four_by_three'
+    $profileSettings | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $settings -Encoding utf8NoBOM
+}
 New-Item -ItemType Directory -Force -Path "$Runtime/logs","$Runtime/mods/CharaLib","$Runtime/mods/CharacterCardProbe" | Out-Null
 Copy-Item -LiteralPath "$project/CharaLib.json","$project/bin/Release/net9.0/CharaLib.dll" -Destination "$Runtime/mods/CharaLib"
 Copy-Item -LiteralPath "$PSScriptRoot/CharacterCardProbe.json","$PSScriptRoot/bin/Release/net9.0/CharacterCardProbe.dll" -Destination "$Runtime/mods/CharacterCardProbe"
@@ -111,7 +117,8 @@ $process = Start-Process -FilePath $exe -WorkingDirectory $Runtime -ArgumentList
     -RedirectStandardOutput "$log.stdout" -RedirectStandardError "$log.stderr" -Environment @{
         CHARACTER_CARD_TEST = if ($Mode -eq 'Png') { $role } else { $null }
         CHARACTER_CARD_TEST_RESTORE = [string][int]$Restore.IsPresent
-        CHARACTER_CARD_TEST_SCREENSHOT = if ($Render -and (!$Restore -or $LegacyArchiveForContinue)) { "$log.png" } else { $null }
+        CHARACTER_CARD_TEST_SCREENSHOT = if ($Render -and (!$Restore -or $LegacyArchiveForContinue -or
+            ($Mode -eq 'Update' -and $UpdateCheck -eq 'Manage'))) { "$log.png" } else { $null }
         CHARACTER_CARD_TEST_ALBUM = [string][int]$AllCards.IsPresent
         CHARALIB_ALBUM_CHECK = $albumCheck
         CHARALIB_CAPTURE_DIR = if ($Mode -eq 'Preview') { $capture } else { $null }
@@ -121,6 +128,7 @@ $process = Start-Process -FilePath $exe -WorkingDirectory $Runtime -ArgumentList
         CHARALIB_REPAIR_RUN = [string][int]$RepairForContinue.IsPresent
         CHARALIB_LEGACY_ARCHIVE_CHOICE = [string][int]$LegacyArchiveForContinue.IsPresent
         CHARALIB_UPDATE_FIXTURE = if ($Mode -eq 'Update') { (Resolve-Path -LiteralPath $UpdateFixture).Path } else { $null }
+        CHARALIB_SNAPSHOT_4_3 = [string][int]$FourByThree.IsPresent
     }
 try {
     if (!$process.WaitForExit($TimeoutSeconds * 1000)) { throw "Native probe timed out: $log" }

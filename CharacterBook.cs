@@ -1119,7 +1119,8 @@ internal sealed class CharacterBook : ColorRect
         if (_current == null) return;
         try
         {
-            RuntimeCards.CancelUpdate(_current);
+            RuntimeCards.CancelUpdate(_current.Id);
+            if (NGame.Instance?.MainMenu is { } menu) MainMenu.RefreshUpdateEntry(menu);
             UpdateActions(_current.Character);
         }
         catch (Exception error)

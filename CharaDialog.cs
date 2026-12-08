@@ -183,12 +183,13 @@ internal sealed class CharaDialog : Window
         return dialog;
     }
 
-    internal void AddMessage(string message, Color? color = null)
+    internal Label AddMessage(string message, Color? color = null)
     {
         var label = CharaStyle.Text(message, CharaStyle.BodySize, color ?? CharaStyle.Ink);
         label.AutowrapMode = TextServer.AutowrapMode.WordSmart;
         label.AddThemeConstantOverride("line_spacing", 6);
         Content.AddChild(label);
+        return label;
     }
 
     internal static CanvasLayer AddBackdrop(Node host, Window window)

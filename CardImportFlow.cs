@@ -161,10 +161,11 @@ internal sealed class CardImportFlow : Node
             {
                 RuntimeCards.QueueUpdate(card);
                 MainMenu.ActiveBook(_menu)?.Synchronize();
+                MainMenu.RefreshUpdateEntry(_menu);
                 progress.Dismiss();
                 CharaDialog.Message(_menu, "CharacterCardResult", Local("已安排角色更新", "Character update queued"),
-                    Local($"已保存 {card.DisplayName} {card.Manifest.version}。可以继续使用当前版本，也可在卡册取消更新。",
-                        $"{card.DisplayName} {card.Manifest.version} is queued. Keep playing the current version, or cancel the update in the album."));
+                    Local($"已保存 {card.DisplayName} {card.Manifest.version}。可在主菜单的「角色卡更新」或卡册里取消。",
+                        $"{card.DisplayName} {card.Manifest.version} is queued. Cancel it from Character card updates on the main menu or from the album."));
                 return;
             }
             var character = MainMenu.Import(_menu, card);

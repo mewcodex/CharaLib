@@ -4,10 +4,19 @@ using MegaCrit.Sts2.Core.Saves.Managers;
 
 namespace CharaLib;
 
+internal enum CharacterUpdateWait
+{
+    Restart,
+    SavedRun,
+    SaveCheckUnavailable,
+    LibraryBusyAtStartup
+}
+
 internal static class CharacterCardUpdateSession
 {
     private static FileStream? _lease;
     private static bool _exclusive;
+    private static bool _libraryBusyAtStartup;
     internal static bool CanApplyUpdates => _exclusive;
 
     // Called with the collection transaction lock held. Each session retains its shared lease
@@ -25,8 +34,9 @@ internal static class CharacterCardUpdateSession
             catch (IOException)
             {
                 // Another session can still start or save a run using the existing packages.
+                _libraryBusyAtStartup = true;
             }
-            if (_lease != null && !HasModdedRun())
+            if (_lease != null && SaveWait() == null)
             {
                 _exclusive = true;
                 return;
@@ -49,7 +59,10 @@ internal static class CharacterCardUpdateSession
     private static FileStream Open(string path, FileShare share) =>
         new(path, FileMode.OpenOrCreate, System.IO.FileAccess.ReadWrite, share);
 
-    private static bool HasModdedRun()
+    internal static CharacterUpdateWait GetWait() =>
+        SaveWait() ?? (_libraryBusyAtStartup ? CharacterUpdateWait.LibraryBusyAtStartup : CharacterUpdateWait.Restart);
+
+    private static CharacterUpdateWait? SaveWait()
     {
         try
         {
@@ -61,14 +74,14 @@ internal static class CharacterCardUpdateSession
             foreach (var file in new[] { RunSaveManager.runSaveFileName, RunSaveManager.multiplayerRunSaveFileName })
             {
                 var path = Path.Combine(account, RunSaveManager.GetRunSavePath(profile, file, forceModState: true));
-                if (Exists(path) || Exists(path + ".backup")) return true;
+                if (Exists(path) || Exists(path + ".backup")) return CharacterUpdateWait.SavedRun;
             }
-            return false;
+            return null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             Log.Warn($"[CharaLib] Deferred card updates because run saves could not be checked: {error.Message}");
-            return true;
+            return CharacterUpdateWait.SaveCheckUnavailable;
         }
     }
 

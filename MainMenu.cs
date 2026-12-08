@@ -83,6 +83,7 @@ internal static class PrivatePoolRegistration
 [HarmonyPatch(typeof(NMainMenu), nameof(NMainMenu._Ready))]
 internal static class MainMenu
 {
+    internal const string UpdateEntryName = "OpenCharacterCardUpdates";
     private static readonly string[] CachedScreens =
     [
         "_characterSelectSubmenu", "_cardLibrarySubmenu", "_customRunScreen"
@@ -105,10 +106,23 @@ internal static class MainMenu
         button.OffsetRight = -44;
         button.OffsetTop = -116;
         button.OffsetBottom = -58;
-        menu.SubmenuStack.StackModified += () => button.Visible = !menu.SubmenuStack.SubmenusOpen;
         var imports = new CardImportFlow(menu);
         menu.AddChild(imports);
         button.Pressed += imports.OpenPicker;
+        var updates = Button(Local("角色卡更新", "Character card updates"), UpdateEntryName);
+        menu.AddChild(updates);
+        updates.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomRight);
+        updates.OffsetLeft = -542;
+        updates.OffsetRight = -300;
+        updates.OffsetTop = button.OffsetTop;
+        updates.OffsetBottom = button.OffsetBottom;
+        updates.Pressed += () => CharacterCardUpdatesDialog.Open(menu);
+        menu.SubmenuStack.StackModified += () =>
+        {
+            button.Visible = !menu.SubmenuStack.SubmenusOpen;
+            RefreshUpdateEntry(menu);
+        };
+        RefreshUpdateEntry(menu);
 
         if (RuntimeCards.HasImports)
         {
@@ -141,6 +155,14 @@ internal static class MainMenu
     }
 
     internal static void OpenPicker(NMainMenu menu) => menu.GetNode<CardImportFlow>("CardImportFlow").OpenPicker();
+
+    internal static void RefreshUpdateEntry(NMainMenu menu)
+    {
+        if (menu.GetNodeOrNull<Button>(UpdateEntryName) is not { } entry) return;
+        var count = RuntimeCards.QueuedUpdateCount;
+        entry.Text = Local($"角色卡更新 · {count}", $"Card updates · {count}");
+        entry.Visible = count != 0 && !menu.SubmenuStack.SubmenusOpen;
+    }
 
     internal static CharacterBook? ActiveBook(NMainMenu menu) =>
         menu.SubmenuStack.Peek() is NCharacterSelectScreen screen && CharacterBook.Find(screen) is { IsOpen: true } book

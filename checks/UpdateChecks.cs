@@ -4,6 +4,7 @@ using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
+using MegaCrit.Sts2.Core.Saves;
 
 namespace CharaLib;
 
@@ -72,12 +73,55 @@ internal static class UpdateChecks
                             RuntimeCards.RestoreErrors.Count == 1,
                     "an interrupted update falls back to the old package before any new code runs");
                 break;
+            case "update-manage":
+                await ManageWithSavedRun();
+                break;
             default:
                 throw new ArgumentException($"Unknown update check: {mode}");
         }
         Log.Info($"CHARALIB_ALBUM PASS {mode}");
 
         string? ActiveVersion() => ModManager.GetLoadedMods().SingleOrDefault(mod => mod.manifest?.id == current.Id)?.manifest?.version;
+
+        async Task ManageWithSavedRun()
+        {
+            if (System.Environment.GetEnvironmentVariable("CHARALIB_SNAPSHOT_4_3") == "1")
+            {
+                var pixels = DisplayServer.WindowGetSize();
+                Probe.Check(pixels.X * 3 == pixels.Y * 4, "the test game actually uses a 4:3 window");
+            }
+            var continueButton = menu.GetNode<NMainMenuTextButton>("MainMenuTextButtons/ContinueButton");
+            var updates = menu.GetNode<Button>(MainMenu.UpdateEntryName);
+            var import = menu.GetNode<Button>("ImportCharacterCard");
+            Probe.Check(SaveManager.Instance.HasRunSave && continueButton.IsEnabled && updates.IsVisibleInTree(),
+                "an active run leaves both Continue and the update manager available");
+            Probe.Check(updates.GetGlobalRect().End.X < import.GetGlobalRect().Position.X &&
+                        Mathf.IsEqualApprox(updates.Size.Y, import.Size.Y),
+                "the main menu actions have aligned heights and independent hit areas");
+            var save = Directory.GetFiles(ProjectSettings.GlobalizePath("user://"), "current_run.save",
+                SearchOption.AllDirectories).Single();
+            var originalSave = File.ReadAllBytes(save);
+            updates.EmitSignal(BaseButton.SignalName.Pressed);
+            var dialog = menu.GetNode<CharaDialog>("CharacterCardUpdates");
+            var reason = (Label)dialog.FindChild("CharacterUpdateStatus", true, false)!;
+            Probe.Check(dialog.Visible && reason.Text.Contains(CharaStyle.Local("未结束的模组存档", "unfinished modded runs"),
+                StringComparison.Ordinal), "the update manager explains that a modded save is deferring installation");
+            if (System.Environment.GetEnvironmentVariable("CHARACTER_CARD_TEST_SCREENSHOT") is { } screenshot)
+            {
+                await tree.ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                using var scene = tree.Root.GetTexture().GetImage();
+                scene.SavePng(screenshot);
+            }
+            var cancel = (Button)dialog.FindChild("CancelQueuedUpdate", true, false)!;
+            cancel.EmitSignal(BaseButton.SignalName.Pressed);
+            Probe.Check(RuntimeCards.QueuedUpdateCount == 0 && !updates.Visible && reason.Text.Contains(
+                            CharaStyle.Local("没有待安装", "no queued"), StringComparison.Ordinal),
+                "cancel clears the last queued update and hides its main menu shortcut");
+            dialog.PrimaryButton.EmitSignal(BaseButton.SignalName.Pressed);
+            Probe.Check(continueButton.IsEnabled && ActiveVersion() == current.Manifest.version &&
+                        File.ReadAllBytes(save).AsSpan().SequenceEqual(originalSave),
+                "cancel leaves the loaded version, Continue, and saved run unchanged");
+        }
 
         async Task QueueFromAlbum()
         {

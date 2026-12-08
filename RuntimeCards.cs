@@ -22,6 +22,7 @@ internal static class RuntimeCards
     private sealed record InstalledCard(string Id, string Digest, bool Hidden = false, string? Filename = null,
         string? ContentDigest = null, string? CharacterId = null, string? DisplayName = null,
         string? Version = null, PendingUpdate? Update = null);
+    internal sealed record QueuedCardUpdate(string Id, string Title, string? CurrentVersion, string Version, bool Archived);
     internal sealed record AlbumCard(string Id, string? Digest, CharacterModel? Model,
         string Source, string? Version, string? Author, string? Description, Action<Control>? Settings,
         CharacterRegistration? Registration = null, string? DisplayName = null)
@@ -120,6 +121,13 @@ internal static class RuntimeCards
 
     internal static string? QueuedVersion(AlbumCard card) => FindInstalled(card.Id)?.Update?.Version;
 
+    internal static int QueuedUpdateCount => _library?.Count(item => item.Update != null) ?? 0;
+
+    internal static IEnumerable<QueuedCardUpdate> QueuedUpdates =>
+        (_library ?? []).Where(item => item.Update != null)
+            .Select(item => new QueuedCardUpdate(item.Id, Loaded.GetValueOrDefault(item.Id)?.Title ??
+                item.DisplayName ?? item.Filename ?? item.Id, item.Version, item.Update!.Version, item.Hidden));
+
     internal static void QueueUpdate(CharacterCard card)
     {
         if (RunManager.Instance.IsInProgress || NeedsRestart)
@@ -147,10 +155,10 @@ internal static class RuntimeCards
         }));
     }
 
-    internal static void CancelUpdate(AlbumCard card)
+    internal static void CancelUpdate(string cardId)
     {
         using var lease = LockLibraryForWrite();
-        if (FindInstalled(card.Id) is { Update: not null } installed)
+        if (FindInstalled(cardId) is { Update: not null } installed)
             PersistLibrary(ReplaceEntry(installed, installed with { Update = null }));
     }
 
