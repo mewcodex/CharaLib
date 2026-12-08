@@ -62,7 +62,10 @@ public static class Probe
                 {
                     Check(RuntimeCards.IsHidden(entry) && entry.Character == null && !RuntimeCards.HasHotModels,
                         "an archived character stays cold even when its save is visible");
-                    AccessTools.DeclaredMethod(typeof(NMainMenu), "OnContinueButtonPressed").Invoke(__instance, [null]);
+                    var continued = AccessTools.DeclaredMethod(typeof(NMainMenu), "OnContinueButtonPressed");
+                    continued.Invoke(__instance, [null]);
+                    if (System.Environment.GetEnvironmentVariable("CHARALIB_LEGACY_ARCHIVE_CHOICE") == "1")
+                        await ChooseLegacyArchive(__instance, card, continued);
                     await Until(tree, () => NGame.Instance?.CurrentRunNode != null &&
                         RunManager.Instance.DebugOnlyGetState()?.Players.FirstOrDefault()?.Character.Id == save.Players[0].CharacterId,
                         "the native Continue action warms the archived character and opens the saved run");
@@ -363,6 +366,31 @@ public static class Probe
             Log.Error($"CHARACTER_CARD FAIL {error}");
             tree.Quit(1);
         }
+    }
+
+    private static async Task ChooseLegacyArchive(NMainMenu menu, CharacterCard card, System.Reflection.MethodInfo continued)
+    {
+        var dialog = menu.GetNode<CharaDialog>("ChooseArchivedCharacter");
+        var list = (ItemList)dialog.FindChild("ArchivedCharacterChoices", true, false)!;
+        Check(list.ItemCount >= 2 && dialog.PrimaryButton.Disabled && !RuntimeCards.HasHotModels,
+            "old archived records require an explicit choice before any role code runs");
+        dialog.Dismiss();
+        Check(!RuntimeCards.HasHotModels && !RunManager.Instance.IsInProgress, "cancelling preserves the cold archives");
+
+        continued.Invoke(menu, [null]);
+        dialog = menu.GetChildren().OfType<CharaDialog>().Single(window => window.Visible);
+        list = (ItemList)dialog.FindChild("ArchivedCharacterChoices", true, false)!;
+        var index = Enumerable.Range(0, list.ItemCount).Single(item => list.GetItemText(item) == card.Filename);
+        list.Select(index);
+        list.EmitSignal(ItemList.SignalName.ItemSelected, index);
+        var cover = (TextureRect)dialog.FindChild("ArchivedCharacterCover", true, false)!;
+        Check(cover.Texture != null && !RuntimeCards.HasHotModels && !dialog.PrimaryButton.Disabled,
+            "the selected legacy cover previews without loading code");
+        await CaptureDialog(menu.GetTree(), dialog,
+            System.Environment.GetEnvironmentVariable("CHARACTER_CARD_TEST_SCREENSHOT"), "archive-choice");
+        dialog.PrimaryButton.EmitSignal(BaseButton.SignalName.Pressed);
+        Check(RuntimeCards.Album.Where(entry => entry.Id != card.Id).All(entry => entry.Character == null),
+            "choosing the saved role leaves the unrelated archived role cold");
     }
 
     private static void RepairMissingCard(NMainMenu menu, CharacterCard card, string file)

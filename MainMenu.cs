@@ -6,6 +6,7 @@ using MegaCrit.Sts2.Core.Logging;
 using MegaCrit.Sts2.Core.Modding;
 using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
 using MegaCrit.Sts2.Core.Runs;
@@ -210,27 +211,104 @@ internal static class MultiplayerInvite
 [HarmonyPatch(typeof(NMainMenu), "OnContinueButtonPressed")]
 internal static class ContinueWithCharacter
 {
+    private static readonly AccessTools.FieldRef<NMainMenu, ReadSaveResult<SerializableRun>?> ReadRunResult =
+        AccessTools.FieldRefAccess<NMainMenu, ReadSaveResult<SerializableRun>?>("_readRunSaveResult");
+
     private static bool Prefix(NMainMenu __instance, ReadSaveResult<SerializableRun>? ____readRunSaveResult,
-        NMainMenuTextButton ____multiplayerButton)
+        NMainMenuTextButton ____multiplayerButton, NMainMenuTextButton ____continueButton)
     {
+        if (CharaDialog.AnyOpen(__instance)) return false;
         if (____readRunSaveResult is not { Success: true, SaveData: { } run }) return true;
         var missing = run.Players.Select(player => player.CharacterId).FirstOrDefault(id => !Resolve(id, restoreArchived: true));
         if (RuntimeCards.HasHotModels || RuntimeCards.NeedsRestart) ____multiplayerButton.Disable();
         if (RuntimeCards.NeedsRestart)
         {
             __instance.RefreshButtons();
-            if (!CharaDialog.AnyOpen(__instance))
-                CharaDialog.Message(__instance, "CharacterCardContinue",
-                    Local("角色加载中断", "Character loading interrupted"),
-                    Local("请重启游戏后再继续。原存档已保留。", "Restart the game before continuing. The existing save is preserved."));
+            CharaDialog.Message(__instance, "CharacterCardContinue",
+                Local("角色加载中断", "Character loading interrupted"),
+                Local("请重启游戏后再继续。原存档已保留。", "Restart the game before continuing. The existing save is preserved."));
             return false;
         }
         if (missing == null) return true;
-        if (!CharaDialog.AnyOpen(__instance))
+        var archives = RuntimeCards.ArchivesRequiringChoice(missing);
+        if (archives.Length > 0)
+            ChooseArchive(__instance, ____continueButton, ____readRunSaveResult, missing, archives);
+        else
             CharaDialog.Message(__instance, "CharacterCardContinue", Local("缺少存档角色", "Character needed for this run"),
                 Local($"无法载入 {missing}。启用对应模组或导入角色卡后即可续局。",
                     $"{missing} couldn't be loaded. Enable the character mod or import its card to continue."));
         return false;
+    }
+
+    private static void ChooseArchive(NMainMenu menu, NMainMenuTextButton continueButton,
+        ReadSaveResult<SerializableRun> savedRun, ModelId characterId, RuntimeCards.AlbumCard[] archives)
+    {
+        var rows = new ItemList
+        {
+            Name = "ArchivedCharacterChoices",
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis
+        };
+        foreach (var card in archives)
+        {
+            var row = rows.AddItem(card.Source);
+            rows.SetItemTooltip(row, card.Source + "\n" + card.Id);
+        }
+        var dialog = new CharaDialog("ChooseArchivedCharacter", Local("选择存档使用的角色卡", "Choose the card for this run"),
+            Local("载入并继续", "Load and continue"), () =>
+            {
+                if (rows.GetSelectedItems() is [var selected] && ReferenceEquals(ReadRunResult(menu), savedRun))
+                    ResumeWithChoice(menu, continueButton, characterId, archives[selected]);
+            });
+        dialog.PrimaryButton.Disabled = true;
+        dialog.AddMessage(Local($"存档角色 · {characterId.Entry}\n请选择对应的归档角色卡。",
+            $"Saved character · {characterId.Entry}\nSelect its archived character card."));
+        var gallery = new HBoxContainer { CustomMinimumSize = new Vector2(0, 218) };
+        gallery.AddThemeConstantOverride("separation", 18);
+        var coverPanel = new PanelContainer { CustomMinimumSize = new Vector2(152, 218) };
+        coverPanel.AddThemeStyleboxOverride("panel", Plate(Field, Border, ControlRadius, 7, 7));
+        var cover = new TextureRect
+        {
+            Name = "ArchivedCharacterCover",
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            MouseFilter = Control.MouseFilterEnum.Ignore
+        };
+        coverPanel.AddChild(cover);
+        gallery.AddChild(rows);
+        gallery.AddChild(coverPanel);
+        dialog.Content.AddChild(gallery);
+        rows.ItemSelected += index =>
+        {
+            cover.Texture = RuntimeCards.Cover(archives[index]);
+            dialog.PrimaryButton.Disabled = false;
+        };
+        dialog.ShowWithin(menu, new Vector2I(782, 520));
+    }
+
+    private static void ResumeWithChoice(NMainMenu menu, NMainMenuTextButton continueButton,
+        ModelId characterId, RuntimeCards.AlbumCard archive)
+    {
+        string errorMessage;
+        try
+        {
+            var restored = RuntimeCards.RestoreArchive(archive, characterId);
+            if (restored.Id == characterId)
+            {
+                continueButton.EmitSignal(NClickableControl.SignalName.Released, continueButton);
+                return;
+            }
+            errorMessage = Local($"存档角色是 {characterId.Entry}。这张卡对应 {restored.Id.Entry}。请重新选择或导入对应的角色卡。",
+                $"The run uses {characterId.Entry}. This card contains {restored.Id.Entry}. Choose or import the card for the saved character.");
+        }
+        catch (Exception error)
+        {
+            errorMessage = error.Message;
+            if (RuntimeCards.NeedsRestart)
+                errorMessage += Local("\n请重启游戏后再继续。原存档已保留。", "\nRestart the game before continuing. The existing save is preserved.");
+        }
+        menu.RefreshButtons();
+        CharaDialog.Message(menu, "CharacterCardContinue", Local("无法用该角色卡续局", "Couldn't resume with that card"), errorMessage);
     }
 
     internal static bool Resolve(ModelId? id, bool restoreArchived = false)

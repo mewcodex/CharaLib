@@ -65,9 +65,7 @@ internal static class RuntimeCards
         .Where(card => !IsHidden(card) || ArchivedCharactersInUse.Contains(card.ModelId)).Select(entry => entry.Model!)
         .Concat(_initializingCharacter is { } initializing ? [initializing] : []);
     internal static IEnumerable<AlbumCard> Album => Loaded.Values
-        .Concat((_library ?? []).Where(item => item.Hidden && !Loaded.ContainsKey(item.Id))
-            .Select(item => new AlbumCard(item.Id, item.Digest, null, item.Filename ?? item.Id + ".png",
-                null, null, null, null, DisplayName: item.DisplayName)))
+        .Concat(ColdArchives.Select(DescribeArchive))
         .Concat(RegisteredCharacters.Definitions.Select(Describe))
         .Concat(ModelDb.AllCharacters.Where(character => character.GetType().Assembly != typeof(ModelDb).Assembly &&
             RegisteredCharacters.DefinitionFor(character.Id) == null &&
@@ -109,6 +107,10 @@ internal static class RuntimeCards
             mod?.manifest?.version, mod?.manifest?.author, null, null);
     }
 
+    private static AlbumCard DescribeArchive(InstalledCard item) =>
+        new(item.Id, item.Digest, null, item.Filename ?? item.Id + ".png", null, null, null, null,
+            DisplayName: item.DisplayName);
+
     internal static bool IsHidden(AlbumCard card) =>
         card.CanArchive && _library?.Any(item => item.Digest == card.Digest && item.Hidden) == true;
 
@@ -122,34 +124,49 @@ internal static class RuntimeCards
             ClearModelCaches();
     }
 
-    internal static bool MayHaveArchivedCharacter(ModelId id) => ArchivedCandidates(id).Any();
+    private static IEnumerable<InstalledCard> ColdArchives =>
+        (_library ?? []).Where(item => item.Hidden && !Loaded.ContainsKey(item.Id));
+
+    private static InstalledCard[] MatchingArchives(ModelId id) =>
+        ColdArchives.Where(item => item.CharacterId == id.ToString()).ToArray();
+
+    internal static bool MayHaveArchivedCharacter(ModelId id) =>
+        ColdArchives.Any(item => item.CharacterId == null || item.CharacterId == id.ToString());
+
+    internal static AlbumCard[] ArchivesRequiringChoice(ModelId id)
+    {
+        var matches = MatchingArchives(id);
+        return matches.Length switch
+        {
+            0 => ColdArchives.Where(item => item.CharacterId == null).Select(DescribeArchive).ToArray(),
+            1 => [],
+            _ => matches.Select(DescribeArchive).ToArray()
+        };
+    }
 
     internal static void RestoreArchivedCharacter(ModelId id)
     {
-        var candidates = ArchivedCandidates(id).ToArray();
-        if (candidates.Length == 0) return;
-        using var lease = _libraryUnreadable ? LockLibrary() : LockLibraryForWrite();
-        foreach (var item in candidates)
-        {
-            try
-            {
-                if (RestoreStored(item).Id == id) return;
-            }
-            catch (Exception error)
-            {
-                RecordRestoreError(item, error);
-                if (NeedsRestart) return;
-            }
-        }
+        if (MatchingArchives(id) is [var item])
+            RestoreArchive(DescribeArchive(item), id);
     }
 
-    private static IEnumerable<InstalledCard> ArchivedCandidates(ModelId id)
+    internal static CharacterModel RestoreArchive(AlbumCard card, ModelId expected)
     {
-        var savedId = id.ToString();
-        // Records written before the character ID was stored can only be matched after loading.
-        var archived = (_library ?? []).Where(item => item.Hidden && !Loaded.ContainsKey(item.Id));
-        var matches = archived.Where(item => item.CharacterId == savedId).ToArray();
-        return matches.Length > 0 ? matches : archived.Where(item => item.CharacterId == null);
+        using var lease = _libraryUnreadable ? LockLibrary() : LockLibraryForWrite();
+        var item = ColdArchives.FirstOrDefault(item => item.Id == card.Id && item.Digest == card.Digest &&
+            (item.CharacterId == null || item.CharacterId == expected.ToString()));
+        if (item == null)
+            throw new InvalidOperationException(CharaStyle.Local("归档记录已变化。请重新打开续局。",
+                "The archive changed. Open Continue again to refresh the list."));
+        try
+        {
+            return RestoreStored(item);
+        }
+        catch (Exception error)
+        {
+            RecordRestoreError(item, error);
+            throw;
+        }
     }
 
     internal static void ClearArchiveResume()

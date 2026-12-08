@@ -18,7 +18,8 @@ param(
     [switch]$FourByThree,
     [switch]$WithoutBaseLib,
     [switch]$ArchiveForContinue,
-    [switch]$RepairForContinue
+    [switch]$RepairForContinue,
+    [switch]$LegacyArchiveForContinue
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,6 +29,9 @@ if ($Mode -eq 'Preview' -and (!$Render -or $Restore)) {
 if ($Mode -eq 'Recovery' -and $Restore) { throw 'Recovery requires a fresh session.' }
 if ($RepairForContinue -and ($Mode -ne 'Png' -or $Sample -ne 'Aeonglass' -or $ArchiveForContinue)) {
     throw 'RepairForContinue requires the Aeonglass PNG and alternate cover in a separate session.'
+}
+if ($LegacyArchiveForContinue -and (!$ArchiveForContinue -or !$Restore -or $Mode -ne 'Png')) {
+    throw 'LegacyArchiveForContinue requires an existing archived PNG save and -ArchiveForContinue -Restore.'
 }
 if ($FourByThree -and (!$Render -or $Mode -notin 'Png','Preview')) {
     throw 'FourByThree requires -Render and Png or Preview mode.'
@@ -99,7 +103,7 @@ $process = Start-Process -FilePath $exe -WorkingDirectory $Runtime -ArgumentList
     -RedirectStandardOutput "$log.stdout" -RedirectStandardError "$log.stderr" -Environment @{
         CHARACTER_CARD_TEST = if ($Mode -eq 'Png') { $role } else { $null }
         CHARACTER_CARD_TEST_RESTORE = [string][int]$Restore.IsPresent
-        CHARACTER_CARD_TEST_SCREENSHOT = if ($Render -and !$Restore) { "$log.png" } else { $null }
+        CHARACTER_CARD_TEST_SCREENSHOT = if ($Render -and (!$Restore -or $LegacyArchiveForContinue)) { "$log.png" } else { $null }
         CHARACTER_CARD_TEST_ALBUM = [string][int]$AllCards.IsPresent
         CHARALIB_ALBUM_CHECK = $albumCheck
         CHARALIB_CAPTURE_DIR = if ($Mode -eq 'Preview') { $capture } else { $null }
@@ -107,6 +111,7 @@ $process = Start-Process -FilePath $exe -WorkingDirectory $Runtime -ArgumentList
         CHARALIB_WITHOUT_BASELIB = [string][int]$WithoutBaseLib.IsPresent
         CHARALIB_ARCHIVED_RUN = [string][int]$ArchiveForContinue.IsPresent
         CHARALIB_REPAIR_RUN = [string][int]$RepairForContinue.IsPresent
+        CHARALIB_LEGACY_ARCHIVE_CHOICE = [string][int]$LegacyArchiveForContinue.IsPresent
     }
 try {
     if (!$process.WaitForExit($TimeoutSeconds * 1000)) { throw "Native probe timed out: $log" }
