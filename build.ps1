@@ -5,7 +5,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $release = Get-Content -LiteralPath (Join-Path $GameDir 'release_info.json') -Raw | ConvertFrom-Json
-if ($release.version -notin 'v0.111.1','v0.114.0') { throw "需要 STS2 v0.111.1 或 v0.114.0，当前为 $($release.version)" }
+if ($release.version -notin 'v0.111.1','v0.114.0','v0.115.0') { throw "需要 STS2 v0.111.1、v0.114.0 或 v0.115.0，当前为 $($release.version)" }
 dotnet build "$PSScriptRoot/CharaLib.csproj" -c Release --nologo "-p:GameDir=$GameDir"
 if ($LASTEXITCODE) { throw 'CharaLib build failed.' }
 $dist = New-Item -ItemType Directory -Path "$PSScriptRoot/dist/mods/CharaLib" -Force

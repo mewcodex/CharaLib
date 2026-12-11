@@ -23,7 +23,7 @@ public static class Bootstrap
         var gameVersion = GameCompatibility.CurrentVersion;
         if (!GameCompatibility.Supports(gameVersion))
             throw new NotSupportedException(
-                $"CharaLib supports STS2 v{GameCompatibility.Stable} and v{GameCompatibility.Beta}. Detected {gameVersion ?? "an unknown game version"}.");
+                $"CharaLib supports STS2 v{GameCompatibility.Stable}, v{GameCompatibility.PreviousBeta} and v{GameCompatibility.Beta}. Detected {gameVersion ?? "an unknown game version"}.");
         new Harmony("chara-lib").PatchAll(typeof(Bootstrap).Assembly);
     }
 }

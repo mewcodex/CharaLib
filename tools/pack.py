@@ -16,8 +16,8 @@ LIMIT = 80 * 1024 * 1024
 MAX_COVER_DIMENSION = 4096
 MANIFEST_LIMIT = 65536
 METADATA_LIMIT = 16384
-DEFAULT_GAME = "0.114.0"
-SUPPORTED_GAMES = ("0.111.1", DEFAULT_GAME)
+DEFAULT_GAME = "0.115.0"
+SUPPORTED_GAMES = ("0.111.1", "0.114.0", DEFAULT_GAME)
 MOD_ID = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,79}")
 VERSION = re.compile(r"v?([0-9]+)\.([0-9]+)\.([0-9]+)(-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?"
                      r"(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?")

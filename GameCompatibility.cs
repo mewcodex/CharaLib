@@ -8,7 +8,8 @@ namespace CharaLib;
 internal static class GameCompatibility
 {
     internal const string Stable = "0.111.1";
-    internal const string Beta = "0.114.0";
+    internal const string PreviousBeta = "0.114.0";
+    internal const string Beta = "0.115.0";
 
     private static readonly Func<ProgressState, ModelId>? ReadPreferred =
         AccessTools.PropertyGetter(typeof(ProgressState), "PreferredStandardCharacter") is { } getter
@@ -17,11 +18,11 @@ internal static class GameCompatibility
 
     internal static string? CurrentVersion => ReleaseInfoManager.Instance.ReleaseInfo?.Version?.TrimStart('v');
 
-    internal static bool Supports(string? version) => version is Stable or Beta;
+    internal static bool Supports(string? version) => version is Stable or PreviousBeta or Beta;
 
-    internal static string LibraryPath => CurrentVersion == Stable
-        ? "user://character-cards-" + Stable
-        : "user://character-cards";
+    internal static string LibraryPath => CurrentVersion == PreviousBeta
+        ? "user://character-cards"
+        : "user://character-cards-" + CurrentVersion;
 
     internal static ModelId PreferredCharacter =>
         ReadPreferred?.Invoke(SaveManager.Instance.Progress) ?? ModelId.none;

@@ -1,6 +1,6 @@
 # CharaLib · 角色卡册
 
-Windows Steam 角色卡库，适配正式分支 v0.111.1 和公测分支 v0.114.0。选人底栏中的「角色卡册」收录已安装模组角色、导入的 PNG 角色卡和通过 SDK 注册的角色。原版角色仍从原版入口选用。
+Windows Steam 角色卡库，适配 v0.111.1、v0.114.0 和 v0.115.0。选人底栏中的「角色卡册」收录已安装模组角色、导入的 PNG 角色卡和通过 SDK 注册的角色。原版角色仍从原版入口选用。
 
 A character album and modding SDK for Slay the Spire 2 on Windows Steam. Browse installed mod characters, collect playable PNG character cards, or register a character with private models and pools that load on selection.
 
@@ -17,7 +17,7 @@ A character album and modding SDK for Slay the Spire 2 on Windows Steam. Browse 
 
 旧版归档记录可能没有角色 ID。首次续局会请玩家选择对应的归档角色卡，并可预览封面。确认所选角色后就会补记角色 ID，后续续局可直接恢复。
 
-两个版本使用同一个 CharaLib 安装包，各自保留角色卡收藏。PNG 角色卡必须匹配当前运行的游戏版本。检测到其它游戏版本时，CharaLib 会跳过补丁加载。
+这三个版本共用一个 CharaLib 安装包，按游戏版本分别保存收藏。升级到 v0.115.0 后，请导入作者为该版本打包的角色卡。切回 v0.114.0 时可继续使用原收藏。PNG 角色卡必须匹配当前运行的游戏版本。检测到其它游戏版本时，CharaLib 会跳过补丁加载。
 
 角色包若在载入时中断，卡册会保留收藏并显示原因。处理提示中的依赖或文件问题后，可以重新确认导入原 PNG，再选用角色。代码或资源已经部分加载时，先重启游戏再尝试。
 
@@ -39,7 +39,7 @@ python pack.py --manifest path/Example.json --cover MyCover.png --output Example
 
 渲染脚本使用 Python Pillow。JSON 中可更换文案、颜色、尺寸、图和字体，也可编辑脚本。自制 PNG 可跳过模板和渲染步骤。带代码角色卡总大小上限为 80 MiB，封面最长边为 4096 像素。卡册预览保留比例，原始 PNG 保留完整封面和模组内容。
 
-打包时用 `--game 0.111.1` 制作正式版卡，或用 `--game 0.114.0` 制作公测版卡。默认打包目标为 v0.114.0。DLL、PCK 和依赖均需使用目标游戏版本适用的构建。
+打包默认面向 v0.115.0。为旧版制作角色卡时，可指定 `--game 0.111.1` 或 `--game 0.114.0`。DLL、PCK 和依赖均需使用目标游戏版本适用的构建。
 
 ## 开发者 · 延迟注册与私有卡池
 
