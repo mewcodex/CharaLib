@@ -4,7 +4,15 @@ Windows Steam 角色卡库，适配 v0.111.1、v0.114.0 和 v0.115.0。选人底
 
 A character album and modding SDK for Slay the Spire 2 on Windows Steam. Browse installed mod characters, collect playable PNG character cards, or register a character with private models and pools that load on selection.
 
-## 玩家
+## 选择发行版
+
+- **Steam 创意工坊版**支持已安装角色、SDK 私有卡池和 PNG 预览。依照[工坊规则第 3 条](https://megacrit.com/sts2-mod-rules/)，导入只保存封面、预览和索引信息。角色模组需单独安装并启用。模组 ID 与角色类型都匹配时，卡册会自动应用封面。点「移除封面」可恢复默认外观，角色仍可选用。普通角色联机沿用游戏的模组检查。
+- **GitHub 完整版**还支持在选用时载入可信 PNG 中的角色代码。只有完整版支持下文的 PNG 开局、续局和更新功能。新导出的预览支持切换初始遗物，旧卡在下一次选用后刷新缓存。
+- 两版只启用一个，联机时全队使用相同发行版和版本。收藏分开保存，工坊版收藏的预览不会在切换发行版时自动获得执行权限。
+
+The Workshop edition saves PNG covers and previews only. Enable the matching character mod separately to play. The GitHub edition can also run trusted PNG packages. Use one edition at a time and match editions across your party. Each edition has a separate collection.
+
+## 完整版玩家
 
 1. 从 [GitHub Releases](https://github.com/mewcodex/CharaLib/releases) 下载安装包，将其中的 `mods/CharaLib` 目录复制到游戏 `mods`，然后在游戏内启用。从 CharacterCardLib 升级时，请关闭旧版，CharaLib 会读取原收藏。
 2. 有独立角色的已安装模组会自动生成 A 版封面卡，使用该模组提供的原生选人头像，并保留原有卡池与机制。只修改原版角色的模组仍从原版角色入口生效。普通模组版和同一角色的 PNG 版请择一使用。CharaLib 本身无需 BaseLib，各角色的依赖由作者指定。
@@ -114,6 +122,8 @@ SDK 示例通过 BaseLib 的 `PlaceholderCharacterModel` 提供测试用的角�
 dotnet build checks/CharacterCardProbe.csproj -c Release
 dotnet build checks/fixtures/SdkFixture.csproj -c Release -p:BaseLibDll='D:/mods/BaseLib/BaseLib.dll'
 ```
+
+运行 `./build.ps1 -Workshop` 单独生成工坊版，输出到 `dist/workshop/CharaLib`。用 `checks/run.ps1 -Workshop -Mode PreviewIsolation` 配合 `-Runtime` 和 `-PreviewCards` 可测试仅预览的导入流程。
 
 安装包提供 CharaLib、两种封面模板和 `pack.py`。源码的工具位于 `tools`。`checks/run.ps1` 可在专用游戏副本中运行 PNG、SDK、普通卡册和中断恢复测试，使用独立存档和模组目录。SDK 探针用到 BaseLib 与其兼容辅助模组。
 

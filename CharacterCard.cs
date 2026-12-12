@@ -27,7 +27,7 @@ internal sealed partial record CharacterCard(
     private const int MaxCoverDimension = 4096;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     internal string Id => Manifest.id!;
-    internal string DisplayName => Manifest.name ?? Id;
+    internal string DisplayName => string.IsNullOrWhiteSpace(Preview?.Title) ? Manifest.name ?? Id : Preview.Title;
     internal CharacterPreview? Preview { get; init; }
     internal ModelId DeclaredCharacterId => new(ModelId.SlugifyCategory(nameof(CharacterModel)),
         StringHelper.Slugify(Metadata.CharacterType.Split(['.', '+'])[^1]));
@@ -113,22 +113,28 @@ internal sealed partial record CharacterCard(
             (dependency.minVersion != null && !TryVersion(dependency.minVersion, out _))) == true)
             throw new InvalidDataException("角色模组的依赖清单无效。请联系作者更新。");
 
+        var cover = verifyCover || GameCompatibility.Workshop ? ExtractCover(source, png.Length, offset, length) : null;
+#if CHARALIB_WORKSHOP
+        byte[] dll = [];
+        byte[]? pck = null;
+#else
         var dll = ReadEntry(zip, "mod.dll", MaxSize);
         CheckManagedAssembly(dll, metadata);
         var pck = manifest.hasPck ? ReadEntry(zip, "assets.pck", MaxSize) : null;
         if (pck != null && !pck.AsSpan().StartsWith("GDPC"u8))
             throw new InvalidDataException("角色资源包不是有效的 Godot PCK 文件。");
+#endif
         if (verifyCover)
         {
             using var image = new Image();
-            if (image.LoadPngFromBuffer(ExtractCover(source, png.Length, offset, length)) != Error.Ok || image.IsEmpty())
+            if (image.LoadPngFromBuffer(cover!) != Error.Ok || image.IsEmpty())
                 throw new InvalidDataException(CharaStyle.Local("无法解码角色卡封面。请联系作者重新导出 PNG。",
                     "The character card cover cannot be decoded. Ask the author to export the PNG again."));
         }
         var preview = zip.GetEntry("preview.json") is { Length: <= CharacterPreviewJson.SizeLimit }
             ? CharacterPreviewJson.Read(ReadEntry(zip, "preview.json", CharacterPreviewJson.SizeLimit))
             : null;
-        return new CharacterCard(metadata, manifest, manifestData, dll, pck, png,
+        return new CharacterCard(metadata, manifest, manifestData, dll, pck, GameCompatibility.Workshop ? cover! : png,
             Convert.ToHexString(SHA256.HashData(png)).ToLowerInvariant(), filename) { Preview = preview };
     }
 
@@ -155,6 +161,12 @@ internal sealed partial record CharacterCard(
     {
         using var file = File.OpenRead(path);
         var size = CheckedPngSize(file);
+        if (GameCompatibility.Workshop)
+        {
+            var cover = new byte[size];
+            file.ReadExactly(cover);
+            return cover;
+        }
         var (offset, length) = ReadPng(file, checkPayloadChecksum: false);
         return ExtractCover(file, size, offset, length);
     }

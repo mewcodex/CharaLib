@@ -21,7 +21,8 @@ internal static class RuntimeCards
     private sealed record PendingUpdate(string Digest, string Filename, string Version);
     private sealed record InstalledCard(string Id, string Digest, bool Hidden = false, string? Filename = null,
         string? ContentDigest = null, string? CharacterId = null, string? DisplayName = null,
-        string? Version = null, PendingUpdate? Update = null, string? Author = null, string? Description = null);
+        string? Version = null, PendingUpdate? Update = null, string? Author = null, string? Description = null,
+        string? CharacterType = null);
     internal sealed record QueuedCardUpdate(string Id, string Title, string? CurrentVersion, string Version, bool Archived);
     internal sealed record SharedPackage(string Id, string Digest);
     internal sealed record MultiplayerLoad(CharacterCard[] Packages, string Signature);
@@ -47,7 +48,9 @@ internal static class RuntimeCards
                 return Registration?.Title ?? DisplayName ?? (CanArchive ? Id : Source);
             }
         }
-        internal bool CanArchive => Digest != null;
+        internal string? ArtworkDigest { get; init; }
+        internal string? CoverDigest => ArtworkDigest ?? Digest;
+        internal bool CanArchive => CoverDigest != null;
     }
 
     private static readonly Dictionary<string, AlbumCard> Loaded = new(StringComparer.OrdinalIgnoreCase);
@@ -65,15 +68,35 @@ internal static class RuntimeCards
     ];
     private static List<InstalledCard>? _library;
     private static bool _libraryUnreadable;
-    private static CharacterModel? _initializingCharacter;
+    private static CharacterModel? _initializingCharacter = null;
     [ThreadStatic]
     private static bool _loadingRoleCard;
     internal static IEnumerable<CharacterModel> ImportedCharacters => Loaded.Values
         .Where(card => !IsHidden(card) || ArchivedCharactersInUse.Contains(card.ModelId)).Select(entry => entry.Model!)
         .Concat(_initializingCharacter is { } initializing ? [initializing] : []);
-    internal static IEnumerable<AlbumCard> Album => Loaded.Values
-        .Concat(UnloadedCards.Select(DescribeStored))
-        .Concat(RegisteredCharacters.Definitions.Select(Describe))
+    internal static IEnumerable<AlbumCard> Album => GameCompatibility.Workshop ? Gallery()
+        : Loaded.Values.Concat(UnloadedCards.Select(DescribeStored)).Concat(InstalledRoles);
+
+    private static IEnumerable<AlbumCard> Gallery()
+    {
+        var artwork = (_library ?? []).ToDictionary(item => item.Id, StringComparer.OrdinalIgnoreCase);
+        foreach (var role in InstalledRoles)
+        {
+            var type = role.Registration?.CharacterType ?? role.Model!.GetType();
+            var id = MegaCrit.Sts2.Core.Modding.AssemblyInfo.ModForType(type, out _)?.manifest?.id;
+            if (id != null && artwork.TryGetValue(id, out var item) && !item.Hidden && item.CharacterType == type.FullName)
+            {
+                // Only the artwork changes. Selection and networking keep the installed model's identity.
+                artwork.Remove(id);
+                yield return role with { ArtworkDigest = item.Digest, Source = item.Filename ?? role.Source };
+            }
+            else yield return role;
+        }
+        foreach (var item in artwork.Values)
+            yield return DescribeStored(item) with { Id = "png_" + item.Id };
+    }
+
+    private static IEnumerable<AlbumCard> InstalledRoles => RegisteredCharacters.Definitions.Select(Describe)
         .Concat(ModelDb.AllCharacters.Where(character => character.GetType().Assembly != typeof(ModelDb).Assembly &&
             RegisteredCharacters.DefinitionFor(character.Id) == null &&
             !Loaded.Values.Any(card => card.Model == character))
@@ -126,7 +149,7 @@ internal static class RuntimeCards
         new(item.Id, item.Digest, null, item.Filename ?? item.Id + ".png", item.Version, item.Author, item.Description, null,
             DisplayName: item.DisplayName);
 
-    internal static bool IsUpdate(CharacterCard card) => FindInstalled(card.Id) is { } existing &&
+    internal static bool IsUpdate(CharacterCard card) => !GameCompatibility.Workshop && FindInstalled(card.Id) is { } existing &&
         existing.Digest != card.Digest && existing.ContentDigest != card.GetContentDigest();
 
     internal static string? QueuedVersion(AlbumCard card) => FindInstalled(card.Id)?.Update?.Version;
@@ -176,7 +199,7 @@ internal static class RuntimeCards
         _library?.FirstOrDefault(item => item.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
 
     internal static bool IsHidden(AlbumCard card) =>
-        card.CanArchive && _library?.Any(item => item.Digest == card.Digest && item.Hidden) == true;
+        card.CanArchive && _library?.Any(item => item.Digest == card.CoverDigest && item.Hidden) == true;
 
     internal static bool IsArchived(CharacterModel character) =>
         !ArchivedCharactersInUse.Contains(character.Id) &&
@@ -191,10 +214,10 @@ internal static class RuntimeCards
     private static IEnumerable<InstalledCard> UnloadedCards =>
         (_library ?? []).Where(item => !Loaded.ContainsKey(item.Id));
 
-    private static IEnumerable<InstalledCard> ColdArchives => UnloadedCards.Where(item => item.Hidden);
+    private static IEnumerable<InstalledCard> ColdArchives => GameCompatibility.Workshop ? [] : UnloadedCards.Where(item => item.Hidden);
 
     internal static bool MayHaveStoredCharacter(ModelId id) =>
-        UnloadedCards.Any(item => item.CharacterId == id.ToString() || item.Hidden && item.CharacterId == null);
+        !GameCompatibility.Workshop && UnloadedCards.Any(item => item.CharacterId == id.ToString() || item.Hidden && item.CharacterId == null);
 
     private static InstalledCard[] MatchingArchives(ModelId id) =>
         ColdArchives.Where(item => item.CharacterId == id.ToString()).ToArray();
@@ -249,7 +272,7 @@ internal static class RuntimeCards
     internal static CharacterModel? SetHidden(AlbumCard card, bool hidden)
     {
         using var lease = LockLibraryForWrite();
-        var item = _library!.FirstOrDefault(item => item.Digest == card.Digest) ??
+        var item = _library!.FirstOrDefault(item => item.Digest == card.CoverDigest) ??
             throw new InvalidOperationException(CharaStyle.Local("这张角色卡已不在收藏记录中。",
                 "This character card is no longer in the collection."));
         PersistLibrary(ReplaceEntry(item, item with { Hidden = hidden }));
@@ -261,7 +284,7 @@ internal static class RuntimeCards
     {
         try
         {
-            if (card.Digest is { } digest)
+            if (card.CoverDigest is { } digest)
             {
                 using var image = new Image();
                 if (image.LoadPngFromBuffer(CharacterCard.ReadCover(PackPath(digest))) != Error.Ok)
@@ -287,16 +310,20 @@ internal static class RuntimeCards
     {
         if (card.Registration?.Preview is { } registered) return registered;
         if (card.Digest is not { } digest) return null;
+        if (GameCompatibility.Workshop) return ReadPreview(PackPreviewPath(digest));
         var contentDigest = FindInstalled(card.Id)?.ContentDigest;
-        if (ValidDigest(contentDigest) && ReadPreview(CachedPreviewPath(contentDigest!)) is { } cached)
-            return cached;
-        return ReadPreview(PackPreviewPath(digest));
+        if (!ValidDigest(contentDigest)) return ReadPreview(PackPreviewPath(digest));
+        if (ReadPreview(CachedPreviewPath(contentDigest!)) is { } cached) return cached;
+        // Preserve old localized previews, but allow newly packaged multi-relic details to replace them.
+        var packaged = ReadPreview(PackPreviewPath(digest));
+        return packaged?.AdditionalRelics.Length > 0 ? packaged
+            : ReadPreview(CachedPreviewPath(contentDigest!, legacy: true)) ?? packaged;
     }
 
-    private static string CachedPreviewPath(string contentDigest)
+    private static string CachedPreviewPath(string contentDigest, bool legacy = false)
     {
         var language = new string(LocManager.Instance.Language.Where(char.IsAsciiLetterOrDigit).ToArray());
-        return Path.Combine(Root, "previews", contentDigest + "." + language + ".json");
+        return Path.Combine(Root, "previews", contentDigest + "." + language + (legacy ? ".json" : ".v2.json"));
     }
 
     private static CharacterPreview? ReadPreview(string path)
@@ -319,7 +346,7 @@ internal static class RuntimeCards
             var item = FindInstalled(card.Id);
             var path = CachedPreviewPath(item?.Digest == card.Digest && ValidDigest(item.ContentDigest)
                 ? item.ContentDigest! : card.GetContentDigest());
-            if (File.Exists(path)) return;
+            if (ReadPreview(path) != null) return;
             var data = CharaLibApi.ExportPreview(model);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             AtomicWrite(path, data);
@@ -338,6 +365,16 @@ internal static class RuntimeCards
         if (NeedsRestart)
             throw new InvalidOperationException("本次游戏的角色初始化已中断。请重启后再导入。");
         using var lease = LockLibraryForWrite();
+        if (GameCompatibility.Workshop)
+        {
+            var item = new InstalledCard(card.Id, card.Digest, Filename: card.Filename,
+                DisplayName: card.DisplayName, Version: card.Manifest.version,
+                Author: card.Manifest.author, Description: card.Preview?.Description ?? card.Metadata.Description,
+                CharacterType: card.Metadata.CharacterType);
+            StorePackage(card);
+            PersistLibrary(ReplaceEntry(FindInstalled(card.Id), item));
+            return Album.First(entry => entry.CoverDigest == card.Digest);
+        }
         var contentDigest = card.GetContentDigest();
         var existing = Loaded.GetValueOrDefault(card.Id);
         var installed = FindInstalled(card.Id);
@@ -396,6 +433,7 @@ internal static class RuntimeCards
 
     internal static MultiplayerLoad PrepareMultiplayerPackages(IEnumerable<SharedPackage> requested)
     {
+        if (GameCompatibility.Workshop) throw new NotSupportedException();
         if (HasHotModels || NeedsRestart)
             throw new InvalidOperationException(CharaStyle.Local("当前进程已载入卡册角色，请重启后加入房间。",
                 "Album characters are already loaded in this process. Restart before joining."));
@@ -728,7 +766,7 @@ internal static class RuntimeCards
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         if (card.Preview is { } preview)
             AtomicWrite(PackPreviewPath(card.Digest), CharacterPreviewJson.Write(preview));
-        if (File.Exists(path))
+        if (!GameCompatibility.Workshop && File.Exists(path))
         {
             using var stream = File.OpenRead(path);
             if (stream.Length == card.Png.Length &&
@@ -846,6 +884,9 @@ internal static class RuntimeCards
 
     private static CharacterModel Activate(CharacterCard card, Action<CharacterModel>? commit = null)
     {
+#if CHARALIB_WORKSHOP
+        throw new NotSupportedException(CharaStyle.Local("请启用对应的角色模组。", "Enable the matching character mod."));
+#else
         var directory = Path.GetDirectoryName(PackPath(card.Digest))!;
         var dll = Path.Combine(directory, card.Id + ".dll");
         Directory.CreateDirectory(directory);
@@ -948,6 +989,7 @@ internal static class RuntimeCards
             if (completed || assembly == null)
                 TryDelete(marker);
         }
+#endif
     }
 
     internal static void ValidateModelTypes(IEnumerable<Type> types, bool allowRegisteredIds = true)

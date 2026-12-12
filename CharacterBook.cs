@@ -197,6 +197,8 @@ internal sealed class CharacterBook : ColorRect
     private readonly Label _stats;
     private readonly Label _description;
     private readonly Label _relicName;
+    private readonly Button _nextRelic;
+    private int _relicIndex;
     private readonly MegaRichTextLabel _relicText;
     private readonly TextureRect _relicImage;
     private readonly Button _allCards;
@@ -522,7 +524,15 @@ internal sealed class CharacterBook : ColorRect
         _relicText.AddThemeFontOverride("normal_font", nativeRelicText.GetThemeFont("normal_font"));
         _relicText.AddThemeFontSizeOverride("normal_font_size", 22);
         _relicText.AddThemeColorOverride("default_color", Ink);
-        relicText.AddChild(_relicName);
+        var relicHeading = new HBoxContainer();
+        _relicName.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        _relicName.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+        relicHeading.AddChild(_relicName);
+        _nextRelic = Button("", "NextStartingRelic");
+        _nextRelic.TooltipText = Local("下一件初始遗物", "Next starting relic");
+        _nextRelic.Pressed += () => ShowRelic(_relicIndex + 1);
+        relicHeading.AddChild(_nextRelic);
+        relicText.AddChild(relicHeading);
         relicText.AddChild(_relicText);
         relic.AddChild(relicText);
         details.AddChild(relic);
@@ -948,6 +958,7 @@ internal sealed class CharacterBook : ColorRect
         var visible = catalogue.Where(card => _showHidden.ButtonPressed || !RuntimeCards.IsHidden(card)).ToArray();
         var query = _roleSearch.Text.Trim();
         var matches = string.IsNullOrEmpty(query) ? visible : visible.Where(card =>
+            card.Id.Contains(query, StringComparison.OrdinalIgnoreCase) ||
             SafeTitle(card).Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
             card.Source.Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToArray();
         var pages = Math.Max(1, (matches.Length + CardsPerPage - 1) / CardsPerPage);
@@ -972,7 +983,7 @@ internal sealed class CharacterBook : ColorRect
                 "Your album is empty. Import a PNG or enable a character mod.")
             : Local("没有找到匹配的角色。", "No characters match your search.");
         // Keep decoded PNGs when a filter or page hides them. Authored textures only stay cached on the current page.
-        var currentKeys = cards.Concat(catalogue.Where(card => card.Digest != null))
+        var currentKeys = cards.Concat(catalogue.Where(card => card.CoverDigest != null))
             .DistinctBy(card => card.Id).ToDictionary(card => card.Id, CoverVersion);
         foreach (var (id, cover) in _covers.ToArray())
             if (!currentKeys.TryGetValue(id, out var version) || version != cover.VersionKey)
@@ -1138,7 +1149,7 @@ internal sealed class CharacterBook : ColorRect
     }
 
     private static string CoverVersion(RuntimeCards.AlbumCard card) =>
-        card.Digest ?? card.Id + (card.Character == null ? "/preview" : "/loaded");
+        card.CoverDigest ?? card.Id + (card.Character == null ? "/preview" : "/loaded");
 
     private Texture2D? GetCover(RuntimeCards.AlbumCard card)
     {
@@ -1155,7 +1166,7 @@ internal sealed class CharacterBook : ColorRect
     private void RenderCover(Button tile, RuntimeCards.AlbumCard card)
     {
         var image = GetCover(card);
-        var useDefault = card.Digest == null && (card.Registration?.Cover == null || image == null);
+        var useDefault = image == null || card.CoverDigest == null && card.Registration?.Cover == null;
         var art = new Control { MouseFilter = MouseFilterEnum.Ignore, ClipContents = true };
         tile.AddChild(art);
         art.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
@@ -1448,20 +1459,12 @@ internal sealed class CharacterBook : ColorRect
             : new LocString("characters", role.CharacterSelectDesc).GetFormattedText();
         _description.Text = DescriptionMarkup.Replace(_current == null
             ? Local("选择一张卡查看角色、初始遗物和完整卡池。", "Select a card to see its character, starting relic and card pool.")
-            : _current.Description ?? description, "");
+            : string.IsNullOrWhiteSpace(description) ? _current.Description ?? "" : description, "");
         _description.TooltipText = _description.Text;
         _description.Visible = !string.IsNullOrWhiteSpace(_description.Text);
         _description.CustomMinimumSize = new Vector2(0, _description.Visible
             ? 2 * _description.GetLineHeight() + _description.GetThemeConstant("line_spacing") + 2 : 0);
-        var relic = role?.StartingRelics.FirstOrDefault();
-        _relicName.Text = relic?.Title.GetFormattedText() ?? _coldPreview?.Relic?.Title ?? "";
-        _relicText.BbcodeEnabled = relic != null;
-        _relicText.Text = relic == null ? _coldPreview?.Relic?.Description ?? "" : RelicDescription(relic, role!,
-            hidden || RegisteredCharacters.IsInactive(role!.GetType()));
-        _relicText.TooltipText = DescriptionMarkup.Replace(_relicText.Text, "");
-        _relicImage.Texture = relic?.Icon;
-        _relicImage.Visible = relic != null;
-        (_relicImage.GetParent() as Control)!.Visible = relic != null || _coldPreview?.Relic != null;
+        ShowRelic(0);
         _characterInfo.Text = _current == null ? "" : string.Join("  ·  ", new[] {
             _current.Source, _current.Author, DisplayVersion(_current.Version),
             hidden ? Local("已移出", "Archived") : null }.Where(text => !string.IsNullOrWhiteSpace(text))
@@ -1497,16 +1500,42 @@ internal sealed class CharacterBook : ColorRect
         UpdateActions(role);
     }
 
+    private void ShowRelic(int index)
+    {
+        var role = _current?.Character;
+        var live = role?.StartingRelics.ToArray();
+        var preview = _coldPreview;
+        var count = live?.Length ?? (preview?.Relic == null ? 0 : 1 + preview.AdditionalRelics.Length);
+        (_relicImage.GetParent() as Control)!.Visible = count > 0;
+        _nextRelic.Visible = count > 1;
+        if (count == 0) return;
+        _relicIndex = index % count;
+        _nextRelic.Text = $"{_relicIndex + 1} / {count} ›";
+        var relic = live?[_relicIndex];
+        var stored = _relicIndex == 0 ? preview?.Relic : preview?.AdditionalRelics[_relicIndex - 1];
+        _relicName.Text = relic?.Title.GetFormattedText() ?? stored?.Title ?? "";
+        _relicName.TooltipText = _relicName.Text;
+        _relicText.BbcodeEnabled = relic != null;
+        _relicText.Text = relic == null ? stored?.Description ?? "" : RelicDescription(relic, role!,
+            RuntimeCards.IsHidden(_current!) || RegisteredCharacters.IsInactive(role!.GetType()));
+        _relicText.TooltipText = DescriptionMarkup.Replace(_relicText.Text, "");
+        _relicImage.Texture = relic?.Icon;
+        _relicImage.Visible = relic != null;
+    }
+
     private void UpdateActions(CharacterModel? role)
     {
         var hidden = _current != null && RuntimeCards.IsHidden(_current);
         _archive.Visible = _current?.CanArchive == true;
-        _archive.Text = hidden ? Local("放回卡册", "Restore card") : Local("移出卡册", "Archive card");
+        _archive.Text = _current?.ArtworkDigest != null ? Local("移除封面", "Remove cover")
+            : hidden ? Local("放回卡册", "Restore card") : Local("移出卡册", "Archive card");
         var locked = NativeButton(role)?.IsLocked == true;
         var multiplayer = _screen.Lobby.NetService.Type.IsMultiplayer();
         var sdkInMultiplayer = multiplayer && _current?.Registration != null;
-        _select.Disabled = _current == null || hidden || locked || sdkInMultiplayer || RuntimeCards.NeedsRestart;
-        _select.Text = sdkInMultiplayer ? Local("此 SDK 角色需单人选用", "Single-player SDK role")
+        var previewOnly = GameCompatibility.Workshop && _current?.Digest != null;
+        _select.Disabled = previewOnly || _current == null || hidden || locked || sdkInMultiplayer || RuntimeCards.NeedsRestart;
+        _select.Text = previewOnly ? Local("需启用对应角色模组", "Enable the character mod")
+            : sdkInMultiplayer ? Local("此 SDK 角色需单人选用", "Single-player SDK role")
             : locked ? Local("尚未解锁", "Locked") : Local("选用这张卡", "Select character");
         var queuedVersion = _current == null ? null : RuntimeCards.QueuedVersion(_current);
         _pendingUpdate.Visible = queuedVersion != null;

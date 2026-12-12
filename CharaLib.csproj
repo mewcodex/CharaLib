@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net9.0</TargetFramework>
-    <Version>0.3.15</Version>
+    <Version>0.3.16</Version>
+    <DefineConstants Condition="'$(WorkshopBuild)' == 'true'">$(DefineConstants);CHARALIB_WORKSHOP</DefineConstants>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <GameDir Condition="'$(GameDir)' == ''">F:\SteamLibrary\steamapps\common\Slay the Spire 2</GameDir>
@@ -12,6 +13,6 @@
     <Reference Include="GodotSharp" HintPath="$(GameData)\GodotSharp.dll" Private="false" />
     <Reference Include="0Harmony" HintPath="$(GameData)\0Harmony.dll" Private="false" />
     <Reference Include="System.IO.Hashing" HintPath="$(GameData)\System.IO.Hashing.dll" Private="false" />
-    <Compile Remove="checks\**\*.cs" />
+    <Compile Remove="checks\**\*.cs;dist\**\*.cs" />
   </ItemGroup>
 </Project>

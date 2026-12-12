@@ -10,6 +10,7 @@ using MegaCrit.Sts2.Core.Models;
 using MegaCrit.Sts2.Core.Models.CardPools;
 using MegaCrit.Sts2.Core.Models.Characters;
 using MegaCrit.Sts2.Core.Nodes;
+using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Screens.CardLibrary;
 using MegaCrit.Sts2.Core.Nodes.Screens.CharacterSelect;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
@@ -64,11 +65,14 @@ internal static class AlbumChecks
         if (mode == "resume")
         {
             var save = SaveManager.Instance.LoadRunSave().SaveData;
-            Probe.Check(save?.Players.Single().CharacterId == Jade && CharaLibApi.SelectedCharacter?.Id == Jade,
-                "continue preview activated only the saved SDK role");
+            Probe.Check(save?.Players.Single().CharacterId == Jade && CharaLibApi.SelectedCharacter == null &&
+                !RuntimeCards.HasHotModels && ModelDb.GetByIdOrNull<CharacterModel>(Jade) == null,
+                "the continue preview keeps the saved SDK character cold");
             Probe.Check(ModelDb.GetByIdOrNull<CharacterModel>(Amber) == null, "other SDK role stays cold after restart");
-            var continuation = AccessTools.DeclaredMethod(typeof(NMainMenu), "OnContinueButtonPressedAsync");
-            await (Task)continuation.Invoke(menu, null)!;
+            var button = AccessTools.FieldRefAccess<NMainMenu, NMainMenuTextButton>("_continueButton")(menu);
+            button.EmitSignal(NClickableControl.SignalName.Released, button);
+            await Probe.Until(menu.GetTree(), () => RunManager.Instance.DebugOnlyGetState()?.Players.Count > 0,
+                "Continue activates the saved SDK role");
             var player = RunManager.Instance.DebugOnlyGetState()!.Players.Single();
             Probe.Check(player.Character.Id == Jade && player.Deck.Cards.All(card => card.Id == JadeCard),
                 "native Continue restores the SDK character and its private deck");
@@ -418,7 +422,7 @@ internal static class AlbumChecks
         var packages = paths.Select(path => CharacterCard.Read(path)).ToArray();
         var originalPools = ModelDb.AllCharacterCardPools.Select(pool => pool.Id).ToHashSet();
         var originalCards = ModelDb.AllCards.Select(card => card.Id).ToHashSet();
-        foreach (var package in packages) MainMenu.Collect(menu, package);
+        var entries = packages.Select(package => MainMenu.Collect(menu, package)).ToArray();
         var selector = menu.SubmenuStack.GetSubmenuType<NCharacterSelectScreen>();
         selector.InitializeSingleplayer();
         menu.SubmenuStack.Push(selector);
@@ -428,8 +432,33 @@ internal static class AlbumChecks
         await Probe.Until(tree, () => book.IsVisibleInTree(), "the album opens before any models load");
         foreach (var package in packages)
         {
-            Press(book, "AlbumCard_" + package.Id);
+            var entry = entries.Single(card => card.CoverDigest == package.Digest);
+            Press(book, "AlbumCard_" + entry.Id);
+            if (GameCompatibility.Workshop)
+            {
+                var select = (Button)book.FindChild("SelectAlbumCharacter", true, false)!;
+                Probe.Check(package.Dll.Length == 0 && package.Pck == null &&
+                    RuntimeCards.Cover(entry) != null && select.Disabled == (entry.Digest != null),
+                    "Workshop saves only a cover and preview and requires an installed role to play");
+                if (entry.Digest == null)
+                {
+                    Probe.Check(entry.Character?.GetType().FullName == package.Metadata.CharacterType,
+                        "the matching installed character keeps its native identity");
+                    await Capture(tree, "installed-cover");
+                    continue;
+                }
+            }
             var preview = package.Preview ?? throw new InvalidOperationException("The probe needs packaged details.");
+            if (preview.AdditionalRelics.Length > 0)
+            {
+                var next = (Button)book.FindChild("NextStartingRelic", true, false)!;
+                Press(book, "NextStartingRelic");
+                Probe.Check(next.IsVisibleInTree() && next.Text.StartsWith("2 / ") &&
+                    book.FindChildren("*", "Label", true, false).OfType<Label>()
+                        .Any(label => label.Text == preview.AdditionalRelics[0].Title),
+                    "the second starting relic is available without loading any models");
+                await Capture(tree, "second-relic");
+            }
             var poolButton = (Button)book.FindChild("ViewAllRoleCards", true, false)!;
             Probe.Check(poolButton.IsVisibleInTree() && !poolButton.Disabled &&
                 poolButton.Text.Contains(preview.Cards.Length.ToString(), StringComparison.Ordinal),
@@ -450,6 +479,11 @@ internal static class AlbumChecks
         Probe.Check(!RuntimeCards.HasHotModels && originalPools.SetEquals(ModelDb.AllCharacterCardPools.Select(pool => pool.Id)) &&
             originalCards.SetEquals(ModelDb.AllCards.Select(card => card.Id)),
             "browsing every detail and card list leaves the game's card and pool registries untouched");
+        if (GameCompatibility.Workshop)
+        {
+            Log.Info("CHARALIB_ALBUM PASS preview-isolation");
+            return;
+        }
         var chosen = packages[0];
         Press(book, "AlbumCard_" + chosen.Id);
         Press(book, "SelectAlbumCharacter");

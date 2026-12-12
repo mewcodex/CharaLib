@@ -122,9 +122,11 @@ internal sealed class CardImportFlow : Node
     private void ShowTrust(CharacterCard card)
     {
         var update = RuntimeCards.IsUpdate(card);
-        var titleText = update ? Local("信任这个角色更新？", "Trust this character update?")
+        var titleText = GameCompatibility.Workshop ? Local("收藏角色预览？", "Save character preview?")
+            : update ? Local("信任这个角色更新？", "Trust this character update?")
             : Local("信任这个角色包？", "Trust this character package?");
-        var action = update ? Local("信任并安排更新", "Trust and queue update") : Local("信任并导入", "Trust and import");
+        var action = GameCompatibility.Workshop ? Local("收藏预览", "Save preview")
+            : update ? Local("信任并安排更新", "Trust and queue update") : Local("信任并导入", "Trust and import");
         var dialog = new CharaDialog("CharacterCardTrust", titleText, action, () => Activate(card, update));
         var filename = card.Filename;
         var author = string.IsNullOrWhiteSpace(card.Manifest.author) ? Local("未填写", "Unspecified") : card.Manifest.author;
@@ -133,7 +135,10 @@ internal sealed class CardImportFlow : Node
         dialog.Content.AddChild(title);
         dialog.AddMessage(Local($"文件  {filename}\n模组 ID  {card.Id}\n版本  {card.Manifest.version}\n清单作者  {author}",
             $"File  {filename}\nMod ID  {card.Id}\nVersion  {card.Manifest.version}\nManifest author  {author}"), Muted);
-        dialog.AddMessage(update
+        dialog.AddMessage(GameCompatibility.Workshop
+            ? Local("工坊版仅保存封面和预览。启用对应的角色模组后，卡册会自动为角色使用这张封面。",
+                "The Workshop edition saves only the cover and preview. Enable the matching character mod to use this cover in the album.")
+            : update
             ? Local("此包包含 C# 代码。重启后在单人模式选用角色时才会尝试更新。归档卡片、未结束的模组存档或其他游戏进程会让更新继续等待。",
                 "This package contains C# code. The update is tried when you select the role in single-player after a restart. Archived cards, unfinished modded runs, and other game sessions defer it.")
             : Local("此角色含 C# 代码。确认时只收藏卡片，选用这个角色后才会执行代码。",
@@ -152,7 +157,8 @@ internal sealed class CardImportFlow : Node
                 ? Progress("ActivateCharacterCard", Local("准备角色更新", "Preparing character update"),
                     Local("正在保存新版角色包。", "Saving the new character package."), canCancel: false)
                 : Progress("ActivateCharacterCard", Local("收藏角色卡", "Saving character card"),
-                    Local("正在保存封面与角色包。", "Saving the cover and character package."), canCancel: false);
+                    GameCompatibility.Workshop ? Local("正在保存封面和预览。", "Saving the cover and preview.")
+                        : Local("正在保存封面与角色包。", "Saving the cover and character package."), canCancel: false);
             var tree = GetTree();
             await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
             await ToSignal(tree, SceneTree.SignalName.ProcessFrame);
@@ -189,11 +195,15 @@ internal sealed class CardImportFlow : Node
 
     private void ShowSuccess(string name)
     {
-        var message = MainMenu.ActiveBook(_menu) == null
+        var message = GameCompatibility.Workshop
+            ? Local($"已收藏 {name} 的预览。游玩时需要启用对应角色模组。",
+                $"Saved the preview for {name}. The matching character mod must be enabled to play.")
+            : MainMenu.ActiveBook(_menu) == null
             ? Local($"{name} 已加入卡册。选人时打开卡册即可选用。",
                 $"{name} was added to the album. Open the album during character selection to use it.")
             : Local($"{name} 已加入卡册。", $"{name} was added to the album.");
-        CharaDialog.Message(_menu, "CharacterCardResult", Local("已导入角色", "Character imported"), message);
+        CharaDialog.Message(_menu, "CharacterCardResult", GameCompatibility.Workshop
+            ? Local("已收藏预览", "Preview saved") : Local("已导入角色", "Character imported"), message);
     }
 
     private void ShowFailure(string title, Exception error)

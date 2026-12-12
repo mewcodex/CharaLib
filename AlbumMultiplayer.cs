@@ -69,7 +69,7 @@ internal static class AlbumMultiplayer
 
     internal static void Attach(StartRunLobby lobby)
     {
-        if (lobby.NetService.Type.IsMultiplayer()) Parties.GetValue(lobby, static source => new Party(source));
+        if (!GameCompatibility.Workshop && lobby.NetService.Type.IsMultiplayer()) Parties.GetValue(lobby, static source => new Party(source));
     }
 
     internal static void Select(StartRunLobby lobby, RuntimeCards.AlbumCard card)

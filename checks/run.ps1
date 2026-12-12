@@ -10,6 +10,7 @@ param(
     [string]$WrongVersionCard,
     [string]$InvalidCallbackCard,
     [string]$InvalidCoverCard,
+    [switch]$Workshop,
     [switch]$Restore,
     [switch]$Render,
     [switch]$AllCards,
@@ -114,7 +115,15 @@ if ($Restore -and $FourByThree) {
     $profileSettings | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $settings -Encoding utf8NoBOM
 }
 New-Item -ItemType Directory -Force -Path "$Runtime/logs","$Runtime/mods/CharaLib","$Runtime/mods/CharacterCardProbe" | Out-Null
-Copy-Item -LiteralPath "$project/CharaLib.json",$libraryDll -Destination "$Runtime/mods/CharaLib"
+if ($Workshop) {
+    if ($Mode -notin 'PreviewIsolation','Sdk','SdkPool','Catalogue','External','Settings','Preview') {
+        throw 'Choose a test supported by the Workshop edition.'
+    }
+    $gallery = "$project/dist/workshop/CharaLib"
+    Copy-Item -LiteralPath "$gallery/CharaLib.json","$gallery/CharaLib.dll" -Destination "$Runtime/mods/CharaLib"
+} else {
+    Copy-Item -LiteralPath "$project/CharaLib.json",$libraryDll -Destination "$Runtime/mods/CharaLib"
+}
 Copy-Item -LiteralPath "$PSScriptRoot/CharacterCardProbe.json",$probeDll -Destination "$Runtime/mods/CharacterCardProbe"
 $packs = Get-ChildItem -LiteralPath "$Runtime/mods" -Directory | Select-Object -ExpandProperty Name
 if ($WithoutBaseLib -and 'BaseLib' -in $packs) { throw 'This check requires a runtime without BaseLib.' }

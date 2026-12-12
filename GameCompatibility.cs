@@ -20,7 +20,15 @@ internal static class GameCompatibility
 
     internal static bool Supports(string? version) => version is Stable or PreviousBeta or Beta;
 
-    internal static string LibraryPath => CurrentVersion == PreviousBeta
+#if CHARALIB_WORKSHOP
+    internal static bool Workshop => true;
+#else
+    internal static bool Workshop => false;
+#endif
+
+    // Never promote preview-only imports to trusted code when switching distributions.
+    internal static string LibraryPath => Workshop ? "user://character-card-previews-" + CurrentVersion
+        : CurrentVersion == PreviousBeta
         ? "user://character-cards"
         : "user://character-cards-" + CurrentVersion;
 

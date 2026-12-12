@@ -270,7 +270,9 @@ internal static class ContinueWithCharacter
             ChooseArchive(__instance, ____continueButton, ____readRunSaveResult, missing, archives);
         else
             CharaDialog.Message(__instance, "CharacterCardContinue", Local("缺少存档角色", "Character needed for this run"),
-                Local($"无法载入 {missing}。启用对应模组或导入角色卡后即可续局。",
+                GameCompatibility.Workshop
+                    ? Local($"请启用 {missing} 对应的角色模组后续局。", $"Enable the character mod for {missing} to continue.")
+                    : Local($"无法载入 {missing}。启用对应模组或导入角色卡后即可续局。",
                     $"{missing} couldn't be loaded. Enable the character mod or import its card to continue."));
         return false;
     }
@@ -353,6 +355,7 @@ internal static class ContinueWithCharacter
         {
             if (RegisteredCharacters.DefinitionFor(id) != null && RegisteredCharacters.Active?.Id != id)
             {
+                if (!restoreArchived) return false;
                 RegisteredCharacters.Activate(id);
             }
             if (restoreArchived && ModelDb.GetByIdOrNull<CharacterModel>(id) == null)
@@ -377,7 +380,7 @@ internal static class MissingContinuePreview
         if (result is { Success: true, SaveData: { } run } &&
             run.Players.FirstOrDefault()?.CharacterId is { } id &&
             !ContinueWithCharacter.Resolve(id))
-            result = RuntimeCards.MayHaveStoredCharacter(id)
+            result = RuntimeCards.MayHaveStoredCharacter(id) || RegisteredCharacters.DefinitionFor(id) != null
                 ? null // An archived role may still be available when the player chooses Continue.
                 : new ReadSaveResult<SerializableRun>(ReadSaveStatus.ValidationFailed);
     }

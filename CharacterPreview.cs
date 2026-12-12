@@ -13,6 +13,7 @@ public sealed record CharacterPreview(int StartingHp, CharacterPreviewCard[] Car
     public string? Title { get; init; }
     public string? Description { get; init; }
     public CharacterPreviewRelic? Relic { get; init; }
+    public CharacterPreviewRelic[] AdditionalRelics { get; init; } = [];
 }
 
 public sealed record CharacterPreviewCard(string Id, string Title, string Description, string Cost,
@@ -47,6 +48,9 @@ internal static partial class CharacterPreviewJson
             if (data is not { StartingHp: > 0 and <= 100000, Cards.Length: <= 1024 } ||
                 data.Title?.Length > 256 || data.Description?.Length > 6000 || data.Language?.Length > 16 ||
                 data.Relic is { } relic && (!Valid(relic.Title, 256) || !Valid(relic.Description, 3000)) ||
+                data.AdditionalRelics is not { Length: <= 63 } ||
+                data.AdditionalRelics.Length > 0 && data.Relic == null ||
+                data.AdditionalRelics.Any(item => item == null || !Valid(item.Title, 256) || !Valid(item.Description, 3000)) ||
                 data.Cards.Any(card => card == null || !Valid(card.Id, 240) || !Valid(card.Title, 256) ||
                     !Valid(card.Description, 3000) || !Valid(card.Cost, 32) ||
                     !Valid(card.Type, 40) || !Valid(card.Rarity, 40) || card.StarCost?.Length > 32) ||
@@ -75,14 +79,15 @@ internal static partial class CharacterPreviewJson
                 card.EnergyCost.CostsX ? "X" : card.EnergyCost.Canonical >= 0 ? card.EnergyCost.Canonical.ToString() : "–",
                 card.Type.ToString(), card.Rarity.ToString(), starter.Contains(card.Id),
                 card.HasStarCostX ? "X" : card.CanonicalStarCost >= 0 ? card.CanonicalStarCost.ToString() : null)).ToArray();
-        var relic = character.StartingRelics.FirstOrDefault();
+        var relics = character.StartingRelics.Select(relic => new CharacterPreviewRelic(
+            relic.Title.GetFormattedText(), TextOrEmpty(() => relic.DynamicDescription.GetFormattedText()))).ToArray();
         return new CharacterPreview(character.StartingHp, cards)
         {
             Language = LocManager.Instance.Language,
             Title = character.Title.GetFormattedText(),
             Description = TextOrEmpty(() => new LocString("characters", character.CharacterSelectDesc).GetFormattedText()),
-            Relic = relic == null ? null : new(relic.Title.GetFormattedText(),
-                TextOrEmpty(() => relic.DynamicDescription.GetFormattedText()))
+            Relic = relics.FirstOrDefault(),
+            AdditionalRelics = relics.Skip(1).ToArray()
         };
     }
 
